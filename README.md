@@ -1,6 +1,6 @@
 # FreeMemes
 
-A browser-based image and GIF editor inspired by Imgflip. Uploaded and pasted files are decoded, edited, and exported locally. A small Node import service fetches image URLs and converts YouTube clips into editable animations. Fonts and the starter image are bundled with the app.
+A browser-based image and GIF editor inspired by Imgflip. Uploaded and pasted files are decoded, edited, and exported locally. A small Node import service fetches image URLs and converts YouTube clips into editable animations. The editor starts with a random template from the bundled stock meme catalog.
 
 ## Docker
 
@@ -165,4 +165,4 @@ Browser execution was blocked by the development host’s sandbox restrictions, 
 
 React, Vite, Lucide, `gifuct-js` for GIF decoding, and `gifenc` for worker-based encoding. The bundled fonts (DM Sans, Space Grotesk, and Anton) are distributed under the SIL Open Font License; license files are in `public/fonts/`.
 
-Starter photograph: [Manja Vitolic on Unsplash](https://unsplash.com/photos/a-black-and-white-cat-lying-on-a-brown-bamboo-chair-gKXKBY-C-Dk), used under the [Unsplash license](https://unsplash.com/license).
+Cat photograph used in tests: [Manja Vitolic on Unsplash](https://unsplash.com/photos/a-black-and-white-cat-lying-on-a-brown-bamboo-chair-gKXKBY-C-Dk), used under the [Unsplash license](https://unsplash.com/license).

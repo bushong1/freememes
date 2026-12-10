@@ -30,8 +30,7 @@ test('editor retains toolkit tabs, accepts large GIFs, and supports formatting, 
   const globals = { window,document:window.document,navigator:window.navigator,Element:window.Element,HTMLElement:window.HTMLElement,Node:window.Node,Event:window.Event,MouseEvent:window.MouseEvent,PointerEvent:window.PointerEvent,ImageData,Worker:LocalGifWorker,fetch:globalThis.fetch,requestAnimationFrame:window.requestAnimationFrame.bind(window),cancelAnimationFrame:window.cancelAnimationFrame.bind(window) };
   for (const [key,value] of Object.entries(globals)) { saved.set(key,Object.getOwnPropertyDescriptor(globalThis,key));Object.defineProperty(globalThis,key,{configurable:true,writable:true,value}); }
   GlobalFonts.registerFromPath('public/fonts/anton.ttf','Anton');
-  // Skip the starter-image network request; upload deterministic GIF fixtures.
-  Object.defineProperty(window.document,'fonts',{value:{load:() => new Promise(() => {})}});
+  Object.defineProperty(window.document,'fonts',{value:{load:async () => []}});
   window.document.body.innerHTML='<div id="root"></div>';
   const canvases = new WeakMap();
   const videoStates=new WeakMap(),videos=[];
@@ -100,8 +99,27 @@ test('editor retains toolkit tabs, accepts large GIFs, and supports formatting, 
   try {
     const result=await build({entryPoints:['src/main.jsx'],bundle:true,format:'esm',platform:'browser',write:false,jsx:'automatic',loader:{'.css':'empty'},define:{'process.env.NODE_ENV':'"development"'}});
     const bundlePath=path.join(bundleDir,'editor.mjs');await writeFile(bundlePath,result.outputFiles[0].text);
-    ({ editorRoot } = await import(pathToFileURL(bundlePath).href));
-    await wait(80);
+    const starterImage = '/stock-memes/images/second-starter.gif';
+    globalThis.fetch = async url => {
+      if (url === '/stock-memes/catalog.json') return Response.json([
+        { image: '/stock-memes/images/first-starter.gif' },
+        { name: 'Second starter', image: starterImage, textBoxes: [{ y: .88 }, { y: .16 }] },
+      ]);
+      assert.equal(url, starterImage);
+      return new Response(gifFile(1));
+    };
+    const random = Math.random;
+    try {
+      Math.random = () => .75;
+      ({ editorRoot } = await import(pathToFileURL(bundlePath).href));
+      await wait(80);
+    } finally {
+      Math.random = random;
+    }
+    assert.equal(query('.source-name').textContent, 'second-starter.gif');
+    assert.equal(byLabel('Project name').value, 'Untitled');
+    assert.equal(+byLabel('Y position percent').value, 88);
+    await click(all('.layer-select')[0]);
     assert.match(query('.brand').textContent,/FreeMemes/);
     assert.equal(all('.tool-button').length,2);
     assert.deepEqual(all('.inspector-tabs>button').map(e=>e.textContent),['Layers','Object','Canvas']);

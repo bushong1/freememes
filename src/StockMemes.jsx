@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { loadStockCatalog } from './stock-memes';
 
 const PAGE_SIZE = 10;
 
@@ -12,9 +13,7 @@ export default function StockMemes({ loading, onOpen }) {
     const controller = new AbortController();
     async function load() {
       try {
-        const response = await fetch('/stock-memes/catalog.json', { signal: controller.signal });
-        if (!response.ok) throw new Error('Could not load templates.');
-        const catalog = await response.json();
+        const catalog = await loadStockCatalog(controller.signal);
         if (!controller.signal.aborted) setMemes(catalog);
       } catch {
         if (!controller.signal.aborted) setError(true);

@@ -14,6 +14,7 @@ import ResultActions from './ResultActions';
 import usePreview from './usePreview';
 import { createExportSource, prepareMediaFrame } from './video-media';
 import { loadMemes, recentMemes, saveMeme } from './meme-storage';
+import { loadStockCatalog, loadStockImage } from './stock-memes';
 
 const uid = () => crypto.randomUUID();
 const makeText = (text = '', y = .5) => ({ id: uid(), type: 'text', text, allCaps: true, x: .5, y, width: .92, size: 59, maxFontSize: 1000, font: 'Anton, Impact, "Arial Black", sans-serif', color: '#ffffff', outlineColor: '#161616', shadowColor: '#000000', outline: 2.5, shadow: 5, bold: true, align: 'center', verticalAlign: 'middle', height: .22, rotation: 0, opacity: 100, keyframes: [], easing: 'linear' });
@@ -128,23 +129,55 @@ function App() {
     commit(d => ({ ...d, objects: d.objects.filter(o => o.id !== selectedId) })); setSelectedId(null);
   }, [commit, selectedId]);
 
+  const applyBackground = useCallback((file, next, { sourceType, videoSize, template, starter = false } = {}) => {
+    const crop = { x: 0, y: 0, width: next.width, height: next.height };
+    const boxes = template?.textBoxes;
+    const templateObjects = template && (boxes?.length
+      ? boxes.map(({ text, x, y, width, height, rotation, align, verticalAlign }) => {
+        const object = makeText(text ?? '');
+        return updateObjectProperties(object, {
+          x: x ?? object.x, y: y ?? object.y, width: width ?? object.width, height: height ?? object.height,
+          rotation: rotation ?? object.rotation, align: align ?? object.align, verticalAlign: verticalAlign ?? object.verticalAlign,
+        }, crop);
+      })
+      : [makeText('', .16), makeText('', .88)]);
+    next.sourceType = sourceType || next.format;
+    mediaSource.current = { file, sourceType, videoSize };
+    setMedia(next); setTime(0); setExportFormat(next.isAnimated ? 'gif' : 'png'); setExportWidth('original'); setExportFps('auto'); setKeyframeClipboard(null);
+    commit(d => ({
+      ...d, crop, trim: [0, next.duration], padding: undefined,
+      name: starter ? d.name : template?.name ?? d.name,
+      objects: templateObjects ?? d.objects.map(o => ({ ...o, ...(o.type === 'text' ? { text: '' } : {}), keyframes: [] })),
+    }), false);
+    history.current = { past: [], future: [] }; setHistoryVersion(v => v + 1); setCropDraft(null);
+    if (templateObjects) {
+      images.current = new Map();
+      layerFiles.current = new Map();
+      setSelectedId(templateObjects[0].id);
+    }
+  }, [commit, setTime]);
+
   useEffect(() => {
-    let cancelled = false;
-    (async () => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const canOpenStarter = () => !signal.aborted && importGeneration.current === 0;
+    async function openStarter() {
       try {
-        await document.fonts.load('59px Anton');
-        const response = await fetch('/studio-cat.jpg');
-        const file = new File([await response.blob()], 'cat.jpg', { type: 'image/jpeg' });
-        const m = await loadMedia(file);
-        if (!cancelled && importGeneration.current === 0) {
-          mediaSource.current={file};
-          setMedia(m); setExportWidth('original');
-          setDoc(d => ({ ...d, crop: { x: 0, y: 0, width: m.width, height: m.height } }));
-        }
-      } catch { if (!cancelled) notify('Upload an image or GIF to get started.'); }
-    })();
-    return () => { cancelled = true; };
-  }, [notify]);
+        const [templates] = await Promise.all([loadStockCatalog(signal), document.fonts.load('59px Anton')]);
+        if (!canOpenStarter() || !templates.length) return;
+        const template = templates[Math.floor(Math.random() * templates.length)];
+        const file = await loadStockImage(template, signal);
+        if (!canOpenStarter()) return;
+        const next = await loadMedia(file);
+        if (canOpenStarter()) applyBackground(file, next, { template, starter: true });
+        else next.dispose?.();
+      } catch {
+        if (canOpenStarter()) notify('Upload an image or GIF to get started.');
+      }
+    }
+    openStarter();
+    return () => controller.abort();
+  }, [applyBackground, notify]);
   useEffect(() => () => { workerRef.current?.terminate(); clearTimeout(toastTimer.current); }, []);
   useEffect(() => {
     let cancelled = false;
@@ -181,15 +214,9 @@ function App() {
     const generation = asLayer ? importGeneration.current : ++importGeneration.current;
     setLoading(true); setPlaying(false);
     try {
-      if (template) {
-        const response = await fetch(template.image);
-        if (!response.ok) throw new Error('Couldn’t load the stock meme image.');
-        const blob = await response.blob();
-        file = new File([blob], template.image.split('/').at(-1), { type: blob.type });
-      }
+      if (template) file = await loadStockImage(template);
       const next = await loadMedia(file,{sourceType,videoSize});
       if (!asLayer && generation !== importGeneration.current) { next.dispose?.(); return { ok: false, error: 'A newer image was opened.' }; }
-      next.sourceType = sourceType || next.format;
       if (asLayer) {
         if (next.isAnimated) notify('Animated image layers use their first frame. Open it as your background to keep the animation.');
         const imageId = uid(); images.current.set(imageId, next.frames[0].image);
@@ -198,29 +225,8 @@ function App() {
         commit(d => ({ ...d, objects: [...d.objects, object] })); setSelectedId(object.id);
         notify('Image added. Drag it into place.');
       } else {
-        const crop = { x: 0, y: 0, width: next.width, height: next.height };
-        const boxes = template?.textBoxes;
-        const templateObjects = template && (boxes?.length
-          ? boxes.map(({ text, x, y, width, height, rotation, align, verticalAlign }) => {
-            const object = makeText(text ?? '');
-            return updateObjectProperties(object, {
-              x: x ?? object.x, y: y ?? object.y, width: width ?? object.width, height: height ?? object.height,
-              rotation: rotation ?? object.rotation, align: align ?? object.align, verticalAlign: verticalAlign ?? object.verticalAlign,
-            }, crop);
-          })
-          : [makeText('', .16), makeText('', .88)]);
-        mediaSource.current={file,sourceType,videoSize};
-        setMedia(next); setTime(0); setExportFormat(next.isAnimated ? 'gif' : 'png'); setExportWidth('original');setExportFps('auto');setKeyframeClipboard(null);
-        commit(d => ({
-          ...d, crop, trim: [0, next.duration], padding: undefined,
-          name: template?.name ?? d.name,
-          objects: templateObjects ?? d.objects.map(o => ({ ...o, ...(o.type === 'text' ? { text: '' } : {}), keyframes: [] })),
-        }), false);
-        history.current = { past: [], future: [] }; setHistoryVersion(v => v + 1); setCropDraft(null);
+        applyBackground(file, next, { sourceType, videoSize, template });
         if (template) {
-          images.current = new Map();
-          layerFiles.current = new Map();
-          setSelectedId(templateObjects[0].id);
           setInspector('object');
           showEditor();
         } else notify(`${sourceType === 'youtube' ? 'YouTube animation' : next.format.toUpperCase()} ready. Make it yours.`);

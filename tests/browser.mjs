@@ -15,7 +15,7 @@ const browser = await chromium.launch({
 const context = await browser.newContext({ viewport: { width: 1440, height: 1100 } });
 const errors = [];
 context.on('page', p => p.on('pageerror', e => errors.push(e.message)));
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.jpg': 'image/jpeg', '.ttf': 'font/ttf', '.svg': 'image/svg+xml' };
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.jpg': 'image/jpeg', '.png': 'image/png', '.json': 'application/json', '.ttf': 'font/ttf', '.svg': 'image/svg+xml' };
 await context.route('**/*', async route => {
   const url = new URL(route.request().url());
   if (url.hostname !== 'freememes.local') return route.abort();
@@ -31,8 +31,13 @@ const bytesFromResult = async () => {
   return Buffer.from(bytes);
 };
 try {
+  const catalog = JSON.parse(await readFile('dist/stock-memes/catalog.json', 'utf8'));
+  const starter = catalog[0];
+  await page.route('**/stock-memes/catalog.json', route => route.fulfill({
+    json: [{ ...starter, textBoxes: [] }],
+  }), { times: 1 });
   await page.goto('http://freememes.local/');
-  await page.waitForFunction(() => document.querySelector('.source-name')?.textContent === 'cat.jpg');
+  await page.waitForFunction(filename => document.querySelector('.source-name')?.textContent === filename, path.basename(starter.image));
   await page.evaluate(() => document.fonts.ready);
   await page.screenshot({ path: 'test-results/desktop.png', fullPage: true });
   assert.equal(await page.locator('.layer-row').count(), 2);
