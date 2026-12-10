@@ -1,0 +1,251 @@
+memes:
+  [
+    {
+        id: 0-days-without-lenny-simpsons,
+        name: "0 days without (Lenny, Simpsons)",
+        image: images/0-days-without-lenny-simpsons.png,
+        width: 619,
+        height: 403,
+        textBoxes:
+          [
+            {
+                text: "",
+                x: 0.7510204081632654,
+                y: 0.3710702891578468,
+                width: 0.4571428571428572,
+                height: 0.18417227933356967,
+                rotation: 0,
+                align: center,
+                verticalAlign: middle
+              },
+            {
+                text: "",
+                x: 0.47551020408163264,
+                y: 0.8452207930318528,
+                width: 0.25306122448979596,
+                height: 0.18417227933356967,
+                rotation: 0,
+                align: center,
+                verticalAlign: bottom
+              }
+          ]
+      },
+    {
+        id: two-buttons,
+        name: Two Buttons,
+        image: images/two-buttons.jpg,
+        width: 600,
+        height: 908,
+        textBoxes:
+          [
+            {
+                text: "",
+                x: 0.2479591836734694,
+                y: 0.1429470466600737,
+                width: 0.3122448979591837,
+                height: 0.09979322125325901,
+                rotation: -11,
+                align: center,
+                verticalAlign: middle
+              },
+            {
+                text: "",
+                x: 0.5744897959183672,
+                y: 0.10518744942911085,
+                width: 0.23877551020408164,
+                height: 0.08900476490155533,
+                rotation: -8,
+                align: center,
+                verticalAlign: middle
+              },
+            {
+                text: "",
+                x: 0.4989795918367346,
+                y: 0.8964757709251102,
+                width: 0.9326530612244898,
+                height: 0.13402409421918546,
+                rotation: 0,
+                align: center,
+                verticalAlign: bottom
+              }
+          ]
+      },
+    {
+        id: both-buttons-pressed,
+        name: Both Buttons Pressed,
+        image: images/both-buttons-pressed.jpg,
+        width: 600,
+        height: 908,
+        textBoxes:
+          [
+            {
+                text: "",
+                x: 0.24619289340101527,
+                y: 0.14171828529260494,
+                width: 0.3147208121827411,
+                height: 0.0922426709005121,
+                rotation: -11,
+                align: center,
+                verticalAlign: middle
+              },
+            {
+                text: "",
+                x: 0.568527918781726,
+                y: 0.10062836825510409,
+                width: 0.2385786802030457,
+                height: 0.07379413672040967,
+                rotation: -8,
+                align: center,
+                verticalAlign: middle
+              },
+            {
+                text: "",
+                x: 0.5710659898477158,
+                y: 0.8620496880520585,
+                width: 0.5025380710659899,
+                height: 0.11739976296428811,
+                rotation: 0,
+                align: center,
+                verticalAlign: middle
+              }
+          ]
+      },
+    {
+        id: spongebob-burning-paper,
+        name: Spongebob Burning Paper,
+        image: images/spongebob-burning-paper.jpg,
+        width: 560,
+        height: 678,
+        textBoxes:
+          [
+            {
+                text: "",
+                x: 0.2316326530612245,
+                y: 0.25958702064896755,
+                width: 0.29183673469387755,
+                height: 0.337126000842815,
+                rotation: 0,
+                align: center,
+                verticalAlign: middle
+              },
+            {
+                text: "",
+                x: 0.7642857142857142,
+                y: 0.045512010113780026,
+                width: 0.4714285714285714,
+                height: 0.09102402022756005,
+                rotation: 0,
+                align: center,
+                verticalAlign: bottom
+              },
+            {
+                text: "",
+                x: 0.7581632653061224,
+                y: 0.5739570164348926,
+                width: 0.4673469387755102,
+                height: 0.10619469026548672,
+                rotation: 0,
+                align: center,
+                verticalAlign: middle
+              }
+          ]
+      },
+    {
+        id: fancy-winnie-the-pooh-meme,
+        name: Fancy Winnie The Pooh Meme,
+        image: images/fancy-winnie-the-pooh-meme.png,
+        width: 917,
+        height: 663,
+        textBoxes:
+          [
+            {
+                text: "",
+                x: 0.7051020408163265,
+                y: 0.24214070243482003,
+                width: 0.5448979591836735,
+                height: 0.4786360698125403,
+                rotation: 0,
+                align: center,
+                verticalAlign: middle
+              },
+            {
+                text: "",
+                x: 0.7081632653061224,
+                y: 0.7691499676793794,
+                width: 0.5551020408163265,
+                height: 0.4617000646412411,
+                rotation: 0,
+                align: center,
+                verticalAlign: middle
+              }
+          ]
+      },
+    {
+        id: doof-if-i-had-a-nickel,
+        name: Doof If I had a Nickel,
+        image: images/doof-if-i-had-a-nickel.png,
+        width: 736,
+        height: 582,
+        textBoxes:
+          [
+            {
+                text: "",
+                x: 0.5,
+                y: 0.13790413072445473,
+                width: 0.9795918367346939,
+                height: 0.25,
+                rotation: 0,
+                align: center,
+                verticalAlign: top
+              },
+            {
+                text: "",
+                x: 0.27653061224489794,
+                y: 0.8130601725226172,
+                width: 0.43061224489795913,
+                height: 0.08998877901676133,
+                rotation: 0,
+                align: center,
+                verticalAlign: middle
+              }
+          ]
+      },
+    {
+        id: a-second-plane-has-just-hit,
+        name: A second plane has just hit,
+        image: images/a-second-plane-has-just-hit.png,
+        width: 665,
+        height: 649,
+        textBoxes: []
+      },
+    {
+        id: what-gives-people-feelings-of-power,
+        name: What Gives People Feelings of Power,
+        image: images/what-gives-people-feelings-of-power.jpg,
+        width: 960,
+        height: 851,
+        textBoxes:
+          [
+            {
+                text: "",
+                x: 0.49999999999999994,
+                y: 0.37594126957481,
+                width: 0.9795918367346937,
+                height: 0.07963620230700975,
+                rotation: 0,
+                align: center,
+                verticalAlign: top
+              },
+            {
+                text: "",
+                x: 0.16428571428571423,
+                y: 0.8596159380320871,
+                width: 0.30816326530612237,
+                height: 0.27908942660495456,
+                rotation: 0,
+                align: center,
+                verticalAlign: middle
+              }
+          ]
+      }
+  ]

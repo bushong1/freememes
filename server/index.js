@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { createImportMiddleware } from './import-media.js';
 
 const root=fileURLToPath(new URL('../dist/',import.meta.url));
-const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.jpg':'image/jpeg','.png':'image/png','.ttf':'font/ttf','.txt':'text/plain'};
+const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.gif':'image/gif','.webp':'image/webp','.avif':'image/avif','.json':'application/json','.ttf':'font/ttf','.txt':'text/plain'};
 const importer=createImportMiddleware();
 const server=createServer((req,res) => importer(req,res,async () => {
   try {

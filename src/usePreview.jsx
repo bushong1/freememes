@@ -27,7 +27,8 @@ export default function usePreview({media,doc,images,canvasRef,surfaceRef,onErro
     setPlayingState(next);
   },[]);
   useEffect(()=>{
-    timeRef.current=0;publish(0);playingRef.current=false;setPlayingState(false);
+    const start=doc.trim[0];
+    timeRef.current=start;publish(start);playingRef.current=false;setPlayingState(false);
     media?.video?.pause();
   },[media]);
   useEffect(()=>{

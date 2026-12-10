@@ -104,16 +104,41 @@ test('editor retains toolkit tabs, accepts large GIFs, and supports formatting, 
     await wait(80);
     assert.match(query('.brand').textContent,/FreeMemes/);
     assert.equal(all('.tool-button').length,2);
-    assert.deepEqual(all('.inspector-tabs>button').map(e=>e.textContent),['Object','Canvas','Animation']);
+    assert.deepEqual(all('.inspector-tabs>button').map(e=>e.textContent),['Layers','Object','Canvas']);
     assert.equal(byLabel('Export width').value,'original');
     assert.equal(all('.trim-handle').length,0);
+    const zoomOut = byLabel('Zoom out'), zoomIn = byLabel('Zoom in');
+    for (const level of [75, 50, 25]) {
+      await click(zoomOut);
+      assert.equal(query('.zoom-level').textContent, `${level}%`);
+      assert.equal(query('.canvas-fit').style.width, `${level}%`);
+    }
+    assert.equal(zoomOut.disabled, true);
+    for (const level of [50, 75, 100, 125, 150, 175, 200]) {
+      await click(zoomIn);
+      assert.equal(query('.zoom-level').textContent, `${level}%`);
+    }
+    assert.equal(zoomIn.disabled, true);
+    assert.equal(query('.canvas-fit').style.width, '200%');
+    assert.ok(query('.canvas-viewport.zoomed'));
+    await click(byLabel('Reset zoom'));
+    assert.equal(query('.zoom-level').textContent, '100%');
+    assert.equal(query('.canvas-fit').style.width, '100%');
+    assert.equal(query('.canvas-viewport.zoomed'), null);
     await click(button('Canvas'));
     assert.ok(byLabel('Crop width'));assert.equal(Boolean(byLabel('Trim start seconds')),false);
     await click(button('Object'));
     assert.equal(query('textarea').value,'');
+    assert.equal(byLabel('All caps').checked,true);assert.equal(byLabel('All caps').parentElement.textContent,'ALL CAPS!');
+    await input(query('textarea'),'Keep my Case');
+    await click(byLabel('All caps'));assert.equal(byLabel('All caps').checked,false);assert.equal(byLabel('All caps').parentElement.textContent,'All caps?');
+    assert.equal(query('textarea').value,'Keep my Case');
+    await click(byLabel('Undo (⌘Z)'));assert.equal(byLabel('All caps').checked,true);
+    assert.ok(all('.layer-select')[0].closest('.layer-row').classList.contains('selected'));
+    assert.equal(+byLabel('Y position percent').value,16);
     await input(query('textarea'),'JUST ONE MORE\nLITTLE CHANGE');
-    await click(all('.layer-select')[0]);assert.equal(query('textarea').value,'');
-    await input(query('textarea'),'3 HOURS LATER');await click(all('.layer-select')[1]);
+    await click(all('.layer-select')[1]);assert.equal(query('textarea').value,'');
+    await input(query('textarea'),'3 HOURS LATER');await click(all('.layer-select')[0]);
 
     assert.equal(+byLabel('Max font size').value,1000);
     await input(byLabel('Font size'),20);
@@ -128,22 +153,138 @@ test('editor retains toolkit tabs, accepts large GIFs, and supports formatting, 
     const blurred=+byLabel('Font size').value;await wait(150);assert.equal(+byLabel('Font size').value,blurred);
     await click(byLabel('Align bottom'));
     await click(button('Apply formatting to all text boxes'));
-    await click(query('.layer-select'));
+    await click(all('.layer-select')[1]);
     assert.equal(query('textarea').value,'3 HOURS LATER');
     assert.equal(byLabel('Align bottom').classList.contains('active'),true);
     assert.equal(+byLabel('Font size').value,blurred);
 
     await upload(3,200*1024*1024);
+    assert.equal(query('.panel-heading').textContent,'Add Objects');
+    assert.ok(query('.layers-panel').closest('[hidden]'));
+    assert.equal(query('.layers-panel').closest('[hidden]').hidden,true);
+    assert.equal(all('.text-box-outline').length,1);
+
+    const surface = query('.canvas-surface');
+    await input(byLabel('Text content'), 'Existing caption');
+    await click(button('Canvas'));
+    await pointer(surface, 'pointerdown', 500, 616);
+    await pointer(surface, 'pointerup', 500, 616);
+    assert.equal(window.document.activeElement, surface);
+    assert.equal(query('.inspector-tabs>button.active').textContent, 'Canvas');
+    const space = new window.KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true, cancelable: true });
+    surface.dispatchEvent(space);
+    assert.equal(space.defaultPrevented, true);
+    assert.equal(query('.inspector-tabs>button.active').textContent, 'Object');
+    const textInput = byLabel('Text content');
+    assert.equal(window.document.activeElement, textInput);
+    assert.equal(textInput.value, 'Existing caption ');
+    assert.equal(textInput.selectionStart, textInput.value.length);
+    assert.equal(textInput.selectionEnd, textInput.value.length);
+    await input(textInput, 'Existing caption continued');
+
+    await pointer(surface, 'pointerdown', 500, 112);
+    await pointer(surface, 'pointerup', 500, 112);
+    assert.equal(window.document.activeElement, surface);
+    surface.dispatchEvent(new window.KeyboardEvent('keydown', { key: 't', bubbles: true, cancelable: true }));
+    assert.equal(window.document.activeElement, byLabel('Text content'));
+    assert.equal(byLabel('Text content').value, 't');
+    assert.equal(all('.layer-row').length, 2);
+    await click(byLabel('Undo (⌘Z)'));
+    assert.equal(byLabel('Text content').value, '');
+    await click(all('.layer-select')[1]);
+    assert.equal(byLabel('Text content').value, 'Existing caption continued');
+    await input(byLabel('Text content'), '');
+    byLabel('Text content').blur();
+
+    await click(button('Layers'));
+    const originalOrder=all('.layer-row').map(row=>row.dataset.layerId);
+    const dropRow=all('.layer-row')[1];
+    dropRow.getBoundingClientRect=()=>({left:0,top:44,width:300,height:44,bottom:88});
+    window.document.elementFromPoint=()=>dropRow;
+    const dragHandle=byLabel('Reorder layer 1');
+    for(const [type,y] of [['pointerdown',20],['pointermove',80],['pointerup',80]]){
+      dragHandle.dispatchEvent(new window.PointerEvent(type,{bubbles:true,button:0,pointerType:'touch',pointerId:9,clientX:20,clientY:y}));await wait(25);
+      if(type==='pointermove')assert.equal(dropRow.classList.contains('drop-after'),true);
+    }
+    assert.deepEqual(all('.layer-row').map(row=>row.dataset.layerId),[...originalOrder].reverse());
+    assert.equal(dragHandle.hasPointerCapture(9),false);
+    await click(byLabel('Undo (⌘Z)'));assert.deepEqual(all('.layer-row').map(row=>row.dataset.layerId),originalOrder);
+    for(const [type,y] of [['pointerdown',20],['pointermove',80],['pointercancel',80]]){
+      byLabel('Reorder layer 1').dispatchEvent(new window.PointerEvent(type,{bubbles:true,button:0,pointerType:'touch',pointerId:10,clientX:20,clientY:y}));await wait(25);
+    }
+    assert.deepEqual(all('.layer-row').map(row=>row.dataset.layerId),originalOrder);
+    byLabel('Reorder layer 1').dispatchEvent(new window.KeyboardEvent('keydown',{bubbles:true,key:'ArrowDown'}));await wait(25);
+    assert.deepEqual(all('.layer-row').map(row=>row.dataset.layerId),[...originalOrder].reverse());
+    await click(byLabel('Undo (⌘Z)'));
+    await click(button('Images'));
+
+    assert.equal(Boolean(button('Replace background')),false);
+    const backgroundName=query('.canvas-info').textContent;
+    const count=all('.layer-row').length;
+    const paste=new window.Event('paste',{bubbles:true,cancelable:true});
+    Object.defineProperty(paste,'clipboardData',{value:{items:[{kind:'file',type:'image/gif',getAsFile:()=>gifFile(1)}]}});
+    window.dispatchEvent(paste);await wait(80);
+    assert.equal(paste.defaultPrevented,true);
+    assert.equal(all('.layer-row').length,count+1);
+    assert.equal(query('.canvas-info').textContent,backgroundName);
+    assert.equal(all('.text-box-outline').length,2);
+    await click(button('Object'));
+    const layerAspect = () => {
+      const { width, height } = query('.selection-box').style;
+      return parseFloat(width)*160/(parseFloat(height)*100);
+    };
+    assert.ok(Math.abs(layerAspect()-1.6)<1e-6);
+    await input(byLabel('Height'),50);
+    assert.ok(Math.abs(layerAspect()-1.6)<1e-6);
+    const originalLayerBox = query('.selection-box').style;
+    const originalLayerWidth = parseFloat(originalLayerBox.width);
+    const originalLayerHeight = parseFloat(originalLayerBox.height);
+    await click(button('Crop image layer'));
+    const layerCropSurface = query('.layer-crop-surface');
+    await pointer(query('.layer-crop-surface .crop-handle.r'),'pointerdown',1000,350);
+    await pointer(layerCropSurface,'pointermove',500,350);
+    await pointer(layerCropSurface,'pointerup',500,350);
+    assert.equal(+byLabel('Layer crop width').value,80);
+    await input(byLabel('Layer crop left'),40);
+    await click(button('Apply crop'));
+    assert.ok(Math.abs(layerAspect()-.8)<1e-6);
+    assert.equal(parseFloat(originalLayerBox.width), originalLayerWidth / 2);
+    assert.equal(parseFloat(originalLayerBox.height), originalLayerHeight);
+    await click(button('Crop image layer'));
+    assert.equal(+byLabel('Layer crop left').value,40);
+    await click(button('Reset crop'));
+    await click(byLabel('Close dialog'));
+    assert.ok(Math.abs(layerAspect()-.8)<1e-6);
+    await click(byLabel('Undo (⌘Z)'));
+    assert.ok(Math.abs(layerAspect()-1.6)<1e-6);
+    await click(byLabel('Undo (⌘Z)'));
+    await click(button('Layers'));
+    await click(byLabel('Undo (⌘Z)'));
+    Object.defineProperty(navigator.clipboard,'read',{configurable:true,value:async()=>[{types:['image/gif'],getType:async()=>gifFile(1)}]});
+    await click(button('Paste image'));await wait(80);
+    assert.equal(all('.layer-row').length,count+1);
+    assert.equal(query('.canvas-info').textContent,backgroundName);
+    await click(byLabel('Undo (⌘Z)'));await click(all('.layer-select')[1]);
+    await click(button('Text'));await click(button('Object'));
+    assert.equal(query('textarea').closest('.field').nextElementSibling,byLabel('Text Presets').parentElement);
+    assert.deepEqual([...byLabel('Text Presets').options].slice(1).map(option=>option.textContent),['CLASSIC','Subtitles','Closed Captions']);
+    await input(byLabel('Text Presets'),'captions');await click(button('Object'));
+    assert.equal(byLabel('Font family').value,'"Courier New", monospace');
+    assert.equal(+byLabel('Drop shadow').value,16);
+    await input(byLabel('Text Presets'),'classic');
+    assert.ok(byLabel('Export width').closest('[hidden]'),'export controls belong only to Canvas');
+
+
     assert.ok(button('GIF'));assert.equal(byLabel('Export width').value,'original');
     assert.equal(byLabel('GIF FPS').value,'');
     await input(byLabel('GIF FPS'),100);assert.equal(+byLabel('GIF FPS').value,50);
     await input(byLabel('GIF FPS'),12.5);assert.equal(+byLabel('GIF FPS').value,12.5);
     await input(byLabel('GIF FPS'),'');assert.equal(byLabel('GIF FPS').value,'');
-    for(const [index,caption] of [[0,'3 HOURS LATER'],[1,'JUST ONE MORE\nLITTLE CHANGE']]){
+    for(const [index,caption] of [[1,'3 HOURS LATER'],[0,'JUST ONE MORE\nLITTLE CHANGE']]){
       await click(all('.layer-select')[index]);assert.equal(query('textarea').value,'');
       await input(query('textarea'),caption);await input(byLabel('Font size'),blurred);
     }
-    await click(all('.layer-select')[0]);
+    await click(all('.layer-select')[1]);
     for(const tab of ['Canvas','GIF','Animation']){
       await click(button(tab));
       for(const index of [1,0]){
@@ -164,7 +305,7 @@ test('editor retains toolkit tabs, accepts large GIFs, and supports formatting, 
     assert.equal(all('.layer-select').length,layerCount+1);
     await click(button('Object'));
     assert.equal(query('textarea').value,'');
-    await click(byLabel('Delete layer'));await click(all('.layer-select')[0]);
+    await click(byLabel('Delete layer'));await click(all('.layer-select')[1]);
     await pointer(byLabel('Rotate object'),'pointerdown',500,500);
     await pointer(query('.canvas-surface'),'pointermove',700,616);await pointer(query('.canvas-surface'),'pointerup',700,616);
     assert.equal(+byLabel('Rotation degrees').value,90);assert.equal(query('.selection-box').style.transform,'rotate(90deg)');
@@ -183,6 +324,19 @@ test('editor retains toolkit tabs, accepts large GIFs, and supports formatting, 
     await click(button('Start crop'));
     assert.ok(Math.abs(parseFloat(query('.crop-preview').style.top)-10/130*100)<.01);
     assert.ok(Math.abs(parseFloat(query('.crop-preview').style.height)-100/130*100)<.01);
+    assert.equal(byLabel('Horizontal offset'),undefined);assert.equal(byLabel('Vertical offset'),undefined);
+    assert.equal(Boolean(byLabel('Rotate object')),false);
+    await input(byLabel('Crop width'),80);await input(byLabel('Crop height'),60);
+    await pointer(byLabel('Resize crop r'),'pointerdown',500,300);await pointer(query('.canvas-surface'),'pointermove',600,300);await pointer(query('.canvas-surface'),'pointerup',600,300);
+    assert.equal(+byLabel('Crop width').value,96);assert.equal(+byLabel('Crop height').value,60);
+    assert.equal(parseFloat(query('.crop-preview').style.left),0);
+    await pointer(byLabel('Resize crop l'),'pointerdown',500,300);await pointer(query('.canvas-surface'),'pointermove',550,300);await pointer(query('.canvas-surface'),'pointerup',550,300);
+    assert.equal(+byLabel('Crop width').value,88);assert.equal(parseFloat(query('.crop-preview').style.left),5);
+    await pointer(query('.crop-preview'),'pointerdown',500,300);await pointer(query('.canvas-surface'),'pointermove',600,370);await pointer(query('.canvas-surface'),'pointerup',600,370);
+    assert.equal(+byLabel('Crop width').value,88);assert.equal(+byLabel('Crop height').value,60);
+    assert.equal(parseFloat(query('.crop-preview').style.left),15);
+    await pointer(byLabel('Resize crop br'),'pointerdown',500,300);await pointer(query('.canvas-surface'),'pointermove',600,370);await pointer(query('.canvas-surface'),'pointerup',600,370);
+    assert.equal(+byLabel('Crop width').value,104);assert.equal(+byLabel('Crop height').value,73);
     await click(button('Cancel crop'));
     await input(byLabel('Space above image'),0);await input(byLabel('Space below image'),0);await click(button('Object'));
     await click(byLabel('Play preview'));await wait(180);
@@ -220,7 +374,7 @@ test('editor retains toolkit tabs, accepts large GIFs, and supports formatting, 
     await input(byLabel('Max font size'),18);await input(byLabel('Width'),92);await input(byLabel('Height'),22);
     assert.equal(+byLabel('Font size').value,18);
     await click(byLabel('Increase font size'));assert.equal(+byLabel('Font size').value,18);
-    await click(button('Apply formatting to all text boxes'));await click(all('.layer-select')[1]);
+    await click(button('Apply formatting to all text boxes'));await click(all('.layer-select')[0]);
     assert.equal(+byLabel('Max font size').value,18);
     assert.ok(+byLabel('Font size').value<=18);
 
@@ -241,6 +395,40 @@ test('editor retains toolkit tabs, accepts large GIFs, and supports formatting, 
     byLabel('Timeline playhead').dispatchEvent(new window.KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));await wait(25);
     assert.equal(+byLabel('Animation time seconds').value,1);
     await input(byLabel('Animation time seconds'),0);
+    await input(byLabel('Keyframe action'),'transform');
+    await click(button('Add keyframe'));
+    const box = query('.selection-box');
+    const initialWidth = parseFloat(box.style.width);
+    const centerX = (parseFloat(box.style.left) + initialWidth / 2) * 10;
+    const centerY = (parseFloat(box.style.top) + parseFloat(box.style.height) / 2) * 7;
+    await input(byLabel('Animation time seconds'),1);
+    const rightEdge = centerX + initialWidth * 5;
+    await pointer(query('.selection-handle.r'), 'pointerdown', rightEdge, centerY);
+    await pointer(surface, 'pointermove', rightEdge + 50, centerY);
+    await pointer(surface, 'pointerup', rightEdge + 50, centerY);
+    await pointer(byLabel('Rotate object'), 'pointerdown', centerX, centerY - 50);
+    await pointer(surface, 'pointermove', centerX + 50, centerY);
+    await pointer(surface, 'pointerup', centerX + 50, centerY);
+    await pointer(box, 'pointerdown', centerX, centerY);
+    await pointer(surface, 'pointermove', centerX + 50, centerY);
+    await pointer(surface, 'pointerup', centerX + 50, centerY);
+    assert.deepEqual(all('.inspector .timeline-keyframe').map(marker=>marker.title), [
+      'Position, Rotation, Resize keyframe 0.00s', 'Position, Rotation, Resize keyframe 1.00s',
+    ]);
+    await input(byLabel('Animation time seconds'),.5);
+    assert.ok(Math.abs(parseFloat(box.style.width) - initialWidth - 5) < 1e-6);
+    assert.equal(box.style.transform, 'rotate(45deg)');
+    assert.ok(Math.abs((parseFloat(box.style.left) + parseFloat(box.style.width) / 2) * 10 - centerX - 25) < 1e-6);
+    await click(button('Object'));
+    assert.equal(+byLabel('Rotation degrees').value, 45);
+    await input(byLabel('Rotation degrees'), 60);
+    assert.equal(box.style.transform, 'rotate(60deg)');
+    await click(byLabel('Undo (⌘Z)'));
+    assert.equal(box.style.transform, 'rotate(45deg)');
+    await click(button('Animation'));
+    await click(byLabel('Remove keyframe at 1.00s'));
+    await click(byLabel('Remove keyframe at 0.00s'));
+    await input(byLabel('Animation time seconds'),0);
     await input(byLabel('Keyframe action'),'hide');await click(button('Add keyframe'));
     assert.equal(Boolean(query('.selection-box')),false);
     await input(byLabel('Animation time seconds'),1);
@@ -248,16 +436,16 @@ test('editor retains toolkit tabs, accepts large GIFs, and supports formatting, 
     await input(byLabel('Keyframe action'),'show');await click(button('Add keyframe'));
     assert.ok(query('.selection-box'));assert.equal(all('.keyframe-row').length,2);
     await input(byLabel('Interpolation'),'smooth');await click(button('Copy keyframes'));
-    await click(all('.layer-select')[0]);
+    await click(all('.layer-select')[1]);
     assert.equal(query('.inspector-tabs>button.active').textContent,'Animation');assert.equal(all('.keyframe-row').length,0);
     assert.equal(button('Paste keyframes').disabled,false);await click(button('Paste keyframes'));
     assert.equal(all('.keyframe-row').length,2);assert.equal(byLabel('Interpolation').value,'smooth');
     await click(byLabel('Undo (⌘Z)'));assert.equal(all('.keyframe-row').length,0);assert.equal(byLabel('Interpolation').value,'linear');
     await click(byLabel('Redo (⌘⇧Z)'));assert.equal(all('.keyframe-row').length,2);
     await input(byLabel('Keyframe visibility at 0.00s'),'show');
-    await click(all('.layer-select')[1]);assert.equal(byLabel('Keyframe visibility at 0.00s').value,'hide');
+    await click(all('.layer-select')[0]);assert.equal(byLabel('Keyframe visibility at 0.00s').value,'hide');
     byLabel('Timeline playhead').dispatchEvent(new window.KeyboardEvent('keydown',{key:'c',ctrlKey:true,bubbles:true}));await wait(25);
-    await click(all('.layer-select')[0]);
+    await click(all('.layer-select')[1]);
     // Pasting while typing a time remains a normal text-input operation.
     byLabel('Animation time seconds').dispatchEvent(new window.KeyboardEvent('keydown',{key:'v',ctrlKey:true,bubbles:true}));await wait(25);
     assert.equal(byLabel('Keyframe visibility at 0.00s').value,'show');
@@ -270,7 +458,7 @@ test('editor retains toolkit tabs, accepts large GIFs, and supports formatting, 
     assert.equal(exportedFrames.length,75);assert.equal(exportedFrames.reduce((sum,frame)=>sum+frame.delay,0),3000);
     assert.ok(exportedFrames.every(frame=>frame.delay===40));
     await click(byLabel('Close dialog'));await input(byLabel('GIF FPS'),'');
-    await click(all('.layer-select')[1]);
+    await click(all('.layer-select')[0]);
     await click(button('GIF'));
     assert.equal(all('.trim-handle').length,2);assert.ok(byLabel('Trim start seconds'));assert.ok(query('.inspector .filmstrip'));
     await input(byLabel('Trim start seconds'),.25);await input(byLabel('Trim end seconds'),2.75);
@@ -337,7 +525,8 @@ test('editor retains toolkit tabs, accepts large GIFs, and supports formatting, 
     assert.equal(all('.trim-handle').length,0);assert.equal(Boolean(byLabel('Trim start seconds')),false);assert.ok(byLabel('Crop width'));
     await click(button('1:1'));await click(button('Apply crop'));
     assert.match(byLabel('Export width').selectedOptions[0].textContent,/Original · 100px/);
-    await click(button('GIF'));await upload(1);
+    await click(button('Animation'));await upload(1);
+    assert.equal(Boolean(button('Animation')),false);assert.equal(query('.inspector-tabs>button.active').textContent,'Object');
     assert.equal(Boolean(button('GIF')),false);assert.equal(all('.trim-handle').length,0);assert.equal(Boolean(byLabel('Trim end seconds')),false);
     assert.equal(query('textarea').value,'');
     await input(byLabel('Export format'),'gif');assert.equal(byLabel('GIF FPS').value,'');await input(byLabel('Export format'),'png');
@@ -352,7 +541,7 @@ test('editor retains toolkit tabs, accepts large GIFs, and supports formatting, 
     assert.equal(query('textarea').value,'Retain this if import fails');
     Object.defineProperty(dialogUpload,'files',{configurable:true,value:[gifFile(2,200*1024*1024)]});
     dialogUpload.dispatchEvent(new window.Event('change',{bubbles:true}));await wait(80);
-    assert.equal(Boolean(query('.new-image-modal')),false);assert.equal(query('.file-kind').textContent,'GIF');
+    assert.equal(Boolean(query('.new-image-modal')),false);assert.equal(query('.base-layer').textContent.endsWith('GIF'),true);
     assert.equal(query('textarea').value,'');
     await input(query('textarea'),'Clear this on YouTube import');
     await click(button('New image'));await click(button('From URL'));
@@ -365,7 +554,7 @@ test('editor retains toolkit tabs, accepts large GIFs, and supports formatting, 
     };
     await click(button('Import YouTube video'));await wait(80);
     assert.equal(submitted,'https://www.youtube.com/watch?v=AbCdEfGh_-0&t=120');
-    assert.equal(Boolean(query('.new-image-modal')),false);assert.equal(query('.file-kind').textContent,'YOUTUBE');
+    assert.equal(Boolean(query('.new-image-modal')),false);assert.equal(query('.base-layer').textContent.endsWith('YOUTUBE'),true);
     assert.equal(query('textarea').value,'');
     assert.equal(videos.length,1);assert.match(query('.canvas-dimensions').textContent,/474.*843/);
     assert.equal(byLabel('Export width').value,'original');
@@ -383,10 +572,82 @@ test('editor retains toolkit tabs, accepts large GIFs, and supports formatting, 
     assert.equal(videos[0].currentTime,2.5);
     await wait(120);assert.match(query('.time-display').textContent,/2.50s/);
     await click(button('Canvas'));await input(byLabel('Space above image'),10);await input(byLabel('Space below image'),20);
+    assert.equal(byLabel('Space above image').type,'range');assert.equal(byLabel('Space above image').max,'100');
+    assert.match(query('.canvas-dimensions').textContent,/474.*1096/);
+    await click(button('Object'));await input(query('textarea'),'Reopen this project');await input(byLabel('Rotation degrees'),45);
+    await click(button('Animation'));await click(button('Add keyframe'));
+    await click(button('GIF'));await input(byLabel('Trim start seconds'),1);await input(byLabel('Trim end seconds'),5);
+    await click(button('Canvas'));
     await input(byLabel('Export format'),'png');await click(button('Generate'));await wait(60);
-    assert.ok(query('.result-modal'));assert.match(query('.result-meta').textContent,/474 × 873 · PNG/);
+    assert.ok(query('.result-modal'));assert.match(query('.result-meta').textContent,/474 × 1096 · PNG/);
     assert.equal(videos.length,2);assert.equal(videos[0].currentTime,2.5);
     assert.equal(videos[1].currentTime,2.5);assert.equal(videos[1].getAttribute('src'),null);
+    await click(byLabel('Close dialog'));
+    await click(button('Object'));await input(query('textarea'),'Changed after export');
+    await upload(1);await input(query('textarea'),'Different background');
+    await click(button('My memes'));
+    await click(query('.gallery-item .button'));await wait(100);
+    assert.equal(Boolean(query('[role=dialog]')),false);
+    assert.equal(query('.file-kind'),null); // Source is displayed in Canvas, without a separate toolbar.
+    assert.match(query('.canvas-dimensions').textContent,/474.*1096/);
+    assert.equal(query('textarea').value,'Reopen this project');
+    assert.equal(+byLabel('Rotation degrees').value,45);
+    assert.equal(byLabel('Export format').value,'png');
+    await click(button('GIF'));assert.equal(+byLabel('Trim start seconds').value,1);assert.equal(+byLabel('Trim end seconds').value,5);
+    await click(button('Animation'));assert.equal(all('.keyframe-row').length,1);assert.equal(+byLabel('Animation time seconds').value,0);
+    await click(button('Canvas'));assert.equal(+byLabel('Space above image').value,10);assert.equal(+byLabel('Space below image').value,20);
+    await click(button('My memes'));
+    await click(all('.gallery-item .button')[1]);await wait(100);
+    assert.match(query('.canvas-dimensions').textContent,/160.*100/);
+    assert.equal(byLabel('Export format').value,'gif');assert.equal(+byLabel('GIF FPS').value,25);
+    await click(button('Animation'));assert.equal(all('.keyframe-row').length,2);
+
+    const stockImage = '/stock-memes/images/fixture.gif';
+    globalThis.fetch = async url => {
+      if (url === '/stock-memes/catalog.json') return Response.json([...Array.from({ length: 22 }, (_, index) => ({
+        id: `fixture-${index}`, name: `Meme ${index + 1}`, image: stockImage,
+      })), {
+        id: 'fixture', name: 'Stock template', image: stockImage,
+        textBoxes: [
+          { text: 'Prompt', x: .25, y: .3, width: .4, height: .2, rotation: -8 },
+          { x: .75, y: .7, width: .4, height: .2 },
+        ],
+      }]);
+      assert.equal(url, stockImage);
+      return new Response(gifFile(1));
+    };
+    assert.deepEqual(all('.topbar nav button').slice(0, 2).map(element => element.textContent), ['Stock memes', 'Editor']);
+    await click(button('Stock memes'));
+    assert.equal(query('.workspace').hidden, true);
+    assert.equal(button('Stock memes').getAttribute('aria-current'), 'page');
+    await click(button('Editor'));
+    assert.equal(query('.workspace').hidden, false);
+    assert.equal(all('.keyframe-row').length, 2);
+    await click(button('Stock memes'));
+    const visibleStockMemes = () => all('.stock-meme-grid button').map(element => element.textContent);
+    const pages = byLabel('Stock meme pagination');
+    const [previousPage, nextPage] = pages.querySelectorAll('button');
+    assert.equal(previousPage.disabled, true);
+    assert.deepEqual(visibleStockMemes(), Array.from({ length: 10 }, (_, index) => `Meme ${index + 1}`));
+    await click(nextPage);
+    assert.deepEqual(visibleStockMemes(), Array.from({ length: 10 }, (_, index) => `Meme ${index + 11}`));
+    await click(nextPage);
+    assert.deepEqual(visibleStockMemes(), ['Meme 21', 'Meme 22', 'Stock template']);
+    assert.equal(nextPage.disabled, true);
+    await click(previousPage);
+    assert.equal(visibleStockMemes()[0], 'Meme 11');
+    await click(nextPage);
+    await click(button('Stock template'));
+    assert.equal(query('.workspace').hidden, false);
+    assert.equal(button('Editor').getAttribute('aria-current'), 'page');
+    assert.equal(byLabel('Project name').value, 'Stock template');
+    assert.equal(query('.source-name').textContent, 'fixture.gif');
+    assert.equal(byLabel('Text content').value, 'Prompt');
+    assert.equal(+byLabel('X position percent').value, 25);
+    assert.equal(+byLabel('Y position percent').value, 30);
+    assert.equal(+byLabel('Rotation degrees').value, -8);
+    assert.equal(all('.layer-row').length, 2);
+
   } finally {
     editorRoot?.unmount();await wait(30);
     await window.happyDOM.abort();window.close();

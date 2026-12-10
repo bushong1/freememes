@@ -87,7 +87,7 @@ test('text and image objects rotate in rendered pixels, including inside added s
   const source=createCanvas(100,60),sticker=createCanvas(20,10),target=createCanvas(1,1);
   sticker.getContext('2d').fillStyle='#ff0000';sticker.getContext('2d').fillRect(0,0,20,10);
   const media={frames:[{image:source,delay:3000}]};
-  const object={type:'image',imageId:'red',width:.2,height:.1,x:.5,y:.2,rotation:90,keyframes:[]};
+  const object={type:'image',imageId:'red',width:.2,aspect:2,x:.5,y:.2,rotation:90,keyframes:[]};
   const doc={...baseDoc(100,60),padding:{top:40,bottom:0,topColor:'#ffffff'},objects:[object]};
   renderScene(target,media,doc,0,new Map([['red',sticker]]));
   assert.deepEqual(pixel(target,50,12),[255,0,0,255]);assert.deepEqual(pixel(target,42,20),[255,255,255,255]);
@@ -115,6 +115,41 @@ test('position interpolation moves image layers in rendered pixels', () => {
   assert.deepEqual(pixel(target,20,50),[255,255,255,255]);
   renderScene(target,media,{...doc,objects:[{...object,hidden:true}]},500,images);
   assert.deepEqual(pixel(target,50,50),[255,255,255,255]);
+});
+
+test('rotating and resizing share the same interpolated render for preview and GIF frames', () => {
+  const source=createCanvas(100,100),sticker=createCanvas(20,10);
+  sticker.getContext('2d').fillStyle='#ff0000';sticker.getContext('2d').fillRect(0,0,10,10);
+  const object = { type: 'image', imageId: 'asset', x: .5, y: .5, width: .2, aspect: 2, keyframes: [
+    { time: 0, rotation: 150, width: .2, height: .1 },
+    { time: 250, visible: true },
+    { time: 1000, rotation: -150, width: .6, height: .3 },
+  ] };
+  const doc = { ...baseDoc(100,100), objects: [object] };
+  const media = { frames: [{ image: source, delay: 2000 }] };
+  const images = new Map([['asset', sticker]]);
+  const frame = exportSchedule(media, 0, 2000, true, object.keyframes).find(frame => frame.time === 500);
+  const actual = renderScene(createCanvas(100,100),media,doc,frame.time,images);
+  const expected = renderScene(createCanvas(100,100),media,{ ...doc, objects: [
+    { ...object, rotation: 180, width: .4, height: .2, keyframes: [] },
+  ] },500,images);
+  assert.deepEqual(actual.toBuffer('image/png'),expected.toBuffer('image/png'));
+});
+
+test('image layer crops preserve the selected source pixels and aspect ratio through animated resizing', () => {
+  const sticker = createCanvas(40,10), ctx = sticker.getContext('2d');
+  ctx.fillStyle = '#ff0000'; ctx.fillRect(0,0,20,10);
+  ctx.fillStyle = '#0000ff'; ctx.fillRect(20,0,20,10);
+  const layer = { type:'image', imageId:'sticker', x:.5, y:.5, width:.2, height:.6, aspect:4,
+    crop:{x:20,y:0,width:20,height:10}, keyframes:[{time:0,width:.2,height:.6},{time:1000,width:.6,height:.8}] };
+  const doc = { ...baseDoc(100,100), objects:[layer] };
+  const media = { frames:[{image:createCanvas(100,100),delay:3000}] };
+  const bounds = objectBounds(layer, doc.crop, 500);
+  assert.deepEqual(bounds, { x:30, y:40, width:40, height:20 });
+  const result = renderScene(createCanvas(100,100),media,doc,500,new Map([['sticker',sticker]]));
+  assert.deepEqual(pixel(result, 35, 45), [0,0,255,255]);
+  assert.deepEqual(pixel(result, 65, 55), [0,0,255,255]);
+  assert.deepEqual(pixel(result, 35, 35), [0,0,0,0]);
 });
 
 test('repeated preview rendering reuses backing pixels, clears old content, and resets transforms', () => {
@@ -338,4 +373,18 @@ test('GIF uploads above 200 MB fail before the full contents are read', async ()
   const file={size:200*1024*1024+1,slice:(...args)=>fixture.slice(...args),arrayBuffer:()=>{throw new Error('Must reject before reading the full file');}};
   await assert.rejects(()=>loadMedia(file),/GIF files.*200 MB/);
   await assert.rejects(()=>loadMedia(file,{sourceType:'youtube'}),/YouTube animations.*200 MB/);
+});
+
+test('all caps changes rendered text and fitting while preserving typed capitalization', () => {
+  const object={type:'text',text:'MiXeD case',allCaps:true,font:'Arial',bold:true,width:.9,height:.3,size:60,maxFontSize:1000};
+  const geometry={width:900,height:600};
+  assert.deepEqual(textLayout(object,geometry).lines,['MIXED CASE']);
+  assert.equal(object.text,'MiXeD case');
+  object.allCaps=false;
+  assert.deepEqual(textLayout(object,geometry).lines,['MiXeD case']);
+  const fitted=updateObjectProperties({...object,width:.16,height:.15},{allCaps:true},geometry);
+  const layout=textLayout(fitted,geometry);
+  assert.equal(layout.fits,true);
+  assert.equal(layout.lines.join(' '),'MIXED CASE');
+  assert.equal(fitted.text,'MiXeD case');
 });

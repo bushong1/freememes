@@ -10,6 +10,7 @@ RUN npm ci --no-audit --no-fund
 COPY index.html vite.config.js ./
 COPY public ./public
 COPY src ./src
+COPY stock-memes ./stock-memes
 # Vite imports the URL import middleware while loading its configuration.
 COPY server ./server
 RUN npm run build

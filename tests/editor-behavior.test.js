@@ -1,6 +1,28 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyTextFormatting, canTrimMedia, exportSchedule, exportSize, positionAt, resizeObject, upsertKeyframe, visibleAt, canvasSize, updateCanvasPadding, objectBounds, rotationFromDrag, snapshotKeyframes, pasteKeyframeSnapshot } from '../src/engine.js';
+import { applyTextFormatting, cropFromDrag, canTrimMedia, exportSchedule, exportSize, positionAt, resizeObject, upsertKeyframe, visibleAt, canvasSize, updateCanvasPadding, objectBounds, rotationFromDrag, snapshotKeyframes, pasteKeyframeSnapshot } from '../src/engine.js';
+
+test('crop dragging moves only the grabbed edges and clamps without moving opposite edges', () => {
+  const crop={x:30,y:20,width:80,height:60},bounds={x:0,y:0,width:160,height:100};
+  assert.deepEqual(cropFromDrag(crop,bounds,'move',100,-100),{x:80,y:0,width:80,height:60});
+  for(const handle of ['l','r','t','b','tl','tr','bl','br']){
+    const next=cropFromDrag(crop,bounds,handle,10,5);
+    assert.equal(next.x,handle.includes('l') ? 40 : 30);
+    assert.equal(next.y,handle.includes('t') ? 25 : 20);
+    assert.equal(next.x+next.width,handle.includes('r') ? 120 : 110);
+    assert.equal(next.y+next.height,handle.includes('b') ? 85 : 80);
+  }
+  assert.deepEqual(cropFromDrag(crop,bounds,'tl',200,200),{x:94,y:64,width:16,height:16});
+  assert.deepEqual(cropFromDrag(crop,bounds,'br',200,200),{x:30,y:20,width:130,height:80});
+});
+
+test('apply formatting includes the all-caps setting without replacing content', () => {
+  const source={type:'text',text:'Source',allCaps:false};
+  const target={type:'text',text:'Keep My Case',allCaps:true};
+  const result=applyTextFormatting([target],source);
+  assert.equal(result[0].allCaps,false);
+  assert.equal(result[0].text,'Keep My Case');
+});
 
 test('copying keyframes snapshots timing, positions, visibility, and easing without sharing mutable keys', () => {
   const source={type:'text',text:'Source',easing:'smooth',keyframes:[{time:100,x:.2,y:.4,visible:false},{time:800,x:.8,y:.6,visible:true}]};
@@ -16,13 +38,13 @@ test('copying keyframes snapshots timing, positions, visibility, and easing with
 });
 
 test('canvas padding adds space while preserving object sizes and animated positions relative to the image', () => {
-  const object={type:'text',x:.5,y:.5,width:.6,height:.2,size:30,keyframes:[{time:0,x:.5,y:.25},{time:500,visible:false},{time:1000,x:.6,y:.75}]};
+  const object={type:'text',x:.5,y:.5,width:.6,height:.2,size:30,keyframes:[{time:0,x:.5,y:.25,width:.6,height:.2,size:30},{time:500,visible:false},{time:1000,x:.6,y:.75,width:.8,height:.4,size:60}]};
   const doc={crop:{x:0,y:0,width:100,height:60},objects:[object]};
   const padded=updateCanvasPadding(doc,{top:20,bottom:10,topColor:'#ff0000',bottomColor:'#00ff00'});
   assert.deepEqual(canvasSize(padded),{width:100,height:90});
   for(const time of [0,500,1000]){
     const before=objectBounds(object,canvasSize(doc),time),after=objectBounds(padded.objects[0],canvasSize(padded),time);
-    assert.equal(after.width,before.width);assert.equal(after.height,before.height);
+    assert.equal(after.width,before.width);assert.ok(Math.abs(after.height-before.height)<1e-9);
     assert.ok(Math.abs(after.y-before.y-20)<1e-9);
   }
   assert.equal(padded.objects[0].size,30);assert.equal(padded.objects[0].keyframes[1],object.keyframes[1]);
@@ -30,6 +52,14 @@ test('canvas padding adds space while preserving object sizes and animated posit
   assert.equal(recolored.objects,padded.objects);
   assert.deepEqual(canvasSize(updateCanvasPadding(padded,{top:0,bottom:0})),canvasSize(doc));
   assert.deepEqual(canvasSize(doc),{width:100,height:60});
+});
+
+test('text rotation snaps near 45-degree intervals and Shift locks to those intervals', () => {
+  const angle = degrees => degrees * Math.PI / 180;
+  assert.equal(rotationFromDrag(0,0,angle(42),false,45,5),45);
+  assert.equal(rotationFromDrag(0,0,angle(-88),false,45,5),-90);
+  assert.equal(rotationFromDrag(0,0,angle(30),false,45,5),30);
+  assert.equal(rotationFromDrag(0,0,angle(30),true,45,5),45);
 });
 
 test('rotation dragging handles angle wrapping and optional 15-degree snapping', () => {
@@ -66,16 +96,14 @@ test('format all text preserves content, geometry, visibility, and animation', (
   assert.equal(other.font,'Arial');
 });
 
-test('image layers retain independent horizontal and vertical resizing', () => {
-  const object={type:'image',width:.5,height:.2};
+test('image layers keep their aspect ratio when resizing from any handle', () => {
+  const object={type:'image',width:.5,aspect:500/120};
   const crop={width:1000,height:600},bounds={width:500,height:120};
-  const horizontal=resizeObject(object,crop,bounds,2,1);
-  assert.equal(horizontal.width,1);assert.equal(horizontal.height,.2);
-  const vertical=resizeObject(object,crop,bounds,1,2);
-  assert.equal(vertical.width,.5);assert.equal(vertical.height,.4);
+  assert.deepEqual(resizeObject(object,crop,bounds,2,undefined),{width:1,height:.4});
+  assert.deepEqual(resizeObject(object,crop,bounds,undefined,2),{width:1,height:.4});
   const both=resizeObject(object,crop,bounds,2,3);
-  assert.equal(both.width,1);assert.equal(both.height,.6);
-  assert.equal(both.size,undefined);
+  assert.ok(both.width>1 && both.width<1.5);
+  assert.ok(Math.abs(both.width*crop.width/(both.height*crop.height)-object.aspect)<1e-9);
 });
 
 test('visibility is a step change while position still interpolates across visibility-only keys', () => {

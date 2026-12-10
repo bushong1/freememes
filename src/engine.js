@@ -9,36 +9,93 @@ export const canvasSize = doc => ({width:doc.crop.width,height:doc.crop.height+(
 
 export function updateCanvasPadding(doc,patch) {
   const padding={top:0,bottom:0,topColor:'#ffffff',bottomColor:'#ffffff',...doc.padding,...patch};
-  padding.top=clamp(Math.round(Number(padding.top) || 0),0,8192);
-  padding.bottom=clamp(Math.round(Number(padding.bottom) || 0),0,8192);
+  padding.top=clamp(Math.round(Number(padding.top) || 0),0,Math.max(8192,doc.crop.height));
+  padding.bottom=clamp(Math.round(Number(padding.bottom) || 0),0,Math.max(8192,doc.crop.height));
   const previous=canvasSize(doc),next=canvasSize({...doc,padding}),offset=padding.top-(doc.padding?.top || 0);
   const remap=y=>(y*previous.height+offset)/next.height;
   const objects=previous.height===next.height && !offset ? doc.objects : doc.objects.map(object=>({...object,
     y:remap(object.y),...(Number.isFinite(object.height) ? {height:object.height*previous.height/next.height} : {}),
-    keyframes:(object.keyframes || []).map(key=>Number.isFinite(key.y) ? {...key,y:remap(key.y)} : key)}));
+    keyframes:(object.keyframes || []).map(key=>!Number.isFinite(key.y) && !Number.isFinite(key.height) ? key : ({
+      ...key,
+      ...(Number.isFinite(key.y) ? { y: remap(key.y) } : {}),
+      ...(Number.isFinite(key.height) ? { height: key.height * previous.height / next.height } : {}),
+    }))}));
   return {...doc,padding,objects};
 }
 
-export function rotationFromDrag(rotation,startAngle,currentAngle,snap=false) {
+export function cropFromDrag(crop,bounds,handle,dx,dy) {
+  dx=Math.round(dx);dy=Math.round(dy);
+  const minWidth=Math.min(16,bounds.width),minHeight=Math.min(16,bounds.height);
+  const right=crop.x+crop.width,bottom=crop.y+crop.height;
+  if(handle==='move')return {...crop,x:clamp(crop.x+dx,bounds.x,bounds.x+bounds.width-crop.width),y:clamp(crop.y+dy,bounds.y,bounds.y+bounds.height-crop.height)};
+  const left=handle.includes('l') ? clamp(crop.x+dx,bounds.x,right-minWidth) : crop.x;
+  const top=handle.includes('t') ? clamp(crop.y+dy,bounds.y,bottom-minHeight) : crop.y;
+  const nextRight=handle.includes('r') ? clamp(right+dx,crop.x+minWidth,bounds.x+bounds.width) : right;
+  const nextBottom=handle.includes('b') ? clamp(bottom+dy,crop.y+minHeight,bounds.y+bounds.height) : bottom;
+  return {x:left,y:top,width:nextRight-left,height:nextBottom-top};
+}
+
+export function rotationFromDrag(rotation,startAngle,currentAngle,snap=false,snapStep=15,snapThreshold=0) {
   const delta=Math.atan2(Math.sin(currentAngle-startAngle),Math.cos(currentAngle-startAngle))*180/Math.PI;
   let value=rotation+delta;
-  if(snap)value=Math.round(value/15)*15;
+  const snapped=Math.round(value/snapStep)*snapStep;
+  if(snap || Math.abs(value-snapped)<=snapThreshold)value=snapped;
   return Math.round((((value+180)%360+360)%360-180)*10)/10;
 }
 
-export function positionAt(object, time) {
-  const keys = [...(object.keyframes || [])].filter(k => Number.isFinite(k.x) && Number.isFinite(k.y)).sort((a, b) => a.time - b.time);
-  if (!keys.length) return { x: object.x, y: object.y };
-  if (time <= keys[0].time) return keys[0];
+const hasPosition = key => Number.isFinite(key.x) && Number.isFinite(key.y);
+export const hasRotation = key => Number.isFinite(key.rotation);
+export const hasDimensions = key => Number.isFinite(key.width) && Number.isFinite(key.height);
+
+function keyframeSpan(object, time, matches) {
+  const keys = (object.keyframes || []).filter(matches).sort((a, b) => a.time - b.time);
+  if (!keys.length) return [];
+  if (time <= keys[0].time) return [keys[0]];
   for (let i = 1; i < keys.length; i++) {
     if (time <= keys[i].time) {
       const a = keys[i - 1], b = keys[i];
       let t = (time - a.time) / (b.time - a.time);
       if (object.easing === 'smooth') t = t * t * (3 - 2 * t);
-      return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+      return [a, b, t];
     }
   }
-  return keys[keys.length - 1];
+  return [keys.at(-1)];
+}
+
+const lerp = (a, b, t) => a + (b - a) * t;
+
+export function positionAt(object, time) {
+  const [a, b, t] = keyframeSpan(object, time, hasPosition);
+  return b ? { x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t) } : a || { x: object.x, y: object.y };
+}
+
+export function rotationAt(object, time) {
+  const [a, b, t] = keyframeSpan(object, time, hasRotation);
+  if (!b || t === 1) return (b || a)?.rotation ?? object.rotation ?? 0;
+  const difference = b.rotation - a.rotation;
+  const delta = Math.abs(difference) > 180 ? difference - Math.sign(difference) * 360 : difference;
+  const rotation = a.rotation + delta * t;
+  return rotation > 180 ? rotation - 360 : rotation < -180 ? rotation + 360 : rotation;
+}
+
+export function sizedObjectAt(object, time) {
+  const [a, b = a, t = 0] = keyframeSpan(object, time, hasDimensions);
+  if (!a) return object;
+  return {
+    ...object,
+    width: lerp(a.width, b.width, t),
+    height: lerp(a.height, b.height, t),
+    ...(object.type === 'text' ? { size: lerp(a.size ?? object.size ?? 59, b.size ?? object.size ?? 59, t) } : {}),
+  };
+}
+
+export function keyframeLabels(key, details = false) {
+  return [
+    hasPosition(key) && (details ? `${Math.round(key.x * 100)}%, ${Math.round(key.y * 100)}%` : 'Position'),
+    hasRotation(key) && (details ? `${key.rotation}°` : 'Rotation'),
+    hasDimensions(key) && (details ? `${Math.round(key.width * 100)}% × ${Math.round(key.height * 100)}%` : 'Resize'),
+    typeof key.visible === 'boolean' && (key.visible ? 'Show' : 'Hide'),
+  ].filter(Boolean);
 }
 
 export function visibleAt(object, time) {
@@ -64,14 +121,20 @@ export function pasteKeyframeSnapshot(object,snapshot) {
 }
 
 export function applyTextFormatting(objects, source) {
-  const fields = ['font','size','maxFontSize','bold','align','verticalAlign','color','outlineColor','outline','shadowColor','shadow','opacity'];
+  const fields = ['font','size','maxFontSize','allCaps','bold','align','verticalAlign','color','outlineColor','outline','shadowColor','shadow','opacity'];
   const defaults = { verticalAlign: 'middle', maxFontSize: 1000, opacity: 100 };
   const formatting = Object.fromEntries(fields.filter(key => source[key] !== undefined || key in defaults).map(key => [key,source[key] ?? defaults[key]]));
   return objects.map(o => o.type === 'text' ? { ...o, ...formatting } : o);
 }
 
 export function resizeObject(object, crop, bounds, factorX, factorY) {
-  const fx = Math.max(.02, factorX), fy = Math.max(.02, factorY);
+  let fx = Math.max(.02, factorX ?? 1), fy = Math.max(.02, factorY ?? 1);
+  if (object.type === 'image') {
+    const horizontal = factorX === undefined ? 0 : bounds.width ** 2;
+    const vertical = factorY === undefined ? 0 : bounds.height ** 2;
+    const weight = horizontal + vertical;
+    fx = fy = weight ? (fx * horizontal + fy * vertical) / weight : 1;
+  }
   const result = { width: bounds.width * fx / crop.width, height: bounds.height * fy / crop.height };
   if (object.type === 'text') {
     result.size = textLayout({...object,...result},crop,undefined,object.maxFontSize ?? 1000).size;
@@ -229,7 +292,7 @@ export function imageFromUrl(url) {
 
 export function textLines(ctx, object, width) {
   const lines = [];
-  for (const paragraph of (object.text || '').split('\n')) {
+  for (const paragraph of (object.allCaps ? (object.text || '').toUpperCase() : object.text || '').split('\n')) {
     let line = '';
     for (const word of paragraph.split(' ')) {
       const next = line ? `${line} ${word}` : word;
@@ -249,7 +312,7 @@ export function textLayout(object,crop,context,limit=object.size ?? 59) {
   const height=Number.isFinite(object.height) ? Math.max(.01,object.height*crop.height*900/crop.width) : Infinity;
   const maximum=clamp(Number(object.maxFontSize) || 1000,1,1000);
   const cap=Math.max(.01,Math.min(Number(limit) || .01,maximum));
-  const key=JSON.stringify([object.text,object.font,object.bold,width,height,cap,globalThis.document?.fonts?.status]);
+  const key=JSON.stringify([object.text,object.allCaps,object.font,object.bold,width,height,cap,globalThis.document?.fonts?.status]);
   const cached=textLayouts.get(object);
   if(cached?.key===key)return cached.layout;
   const ctx=context || canvas(1,1).getContext('2d');
@@ -278,7 +341,7 @@ export function textLayout(object,crop,context,limit=object.size ?? 59) {
 
 export function updateObjectProperties(object,patch,crop) {
   const next={...object,...patch};
-  if(next.type==='text' && ['text','font','bold','width','height','size','maxFontSize'].some(field=>field in patch)){
+  if(next.type==='text' && ['text','allCaps','font','bold','width','height','size','maxFontSize'].some(field=>field in patch)){
     const limit='size' in patch ? patch.size : next.maxFontSize ?? 1000;
     next.size=textLayout(next,crop,undefined,limit).size;
   }
@@ -286,11 +349,16 @@ export function updateObjectProperties(object,patch,crop) {
 }
 
 export function objectBounds(object, crop, time) {
-  const pos = positionAt(object, time);
+  return boundsAtSize(sizedObjectAt(object, time), crop, positionAt(object, time));
+}
+
+export const imageLayerAspect = object => object.crop ? object.crop.width / object.crop.height : object.aspect || 1;
+
+function boundsAtSize(object, crop, pos) {
   const width = crop.width * object.width;
   let height;
-  if (Number.isFinite(object.height)) height = crop.height * object.height;
-  else if (object.type === 'image') height = width / object.aspect;
+  if (object.type === 'image') height = width / imageLayerAspect(object);
+  else if (Number.isFinite(object.height)) height = crop.height * object.height;
   else {
     height = textLayout(object,crop).contentHeight*crop.width/900;
   }
@@ -312,16 +380,20 @@ export function renderScene(target, media, doc, time, images, outputWidth, opaqu
   if(bottom){ctx.fillStyle=doc.padding.bottomColor || '#ffffff';ctx.fillRect(0,top+crop.height,geometry.width,bottom);}
   const image=media.video || media.frames[frameAt(media.frames,time)].image;
   ctx.drawImage(image,crop.x,crop.y,crop.width,crop.height,0,top,crop.width,crop.height);
-  for (const object of doc.objects) {
-    if (!visibleAt(object,time)) continue;
-    const bounds = objectBounds(object, geometry, time);
+  for (const layer of doc.objects) {
+    if (!visibleAt(layer,time)) continue;
+    const object = sizedObjectAt(layer, time);
+    const bounds = boundsAtSize(object, geometry, positionAt(layer, time));
     ctx.save();
     ctx.translate(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
-    ctx.rotate((object.rotation || 0) * Math.PI / 180);
+    ctx.rotate(rotationAt(layer, time) * Math.PI / 180);
     ctx.globalAlpha = (object.opacity ?? 100) / 100;
     if (object.type === 'image') {
       const image = images.get(object.imageId);
-      if (image) ctx.drawImage(image, -bounds.width / 2, -bounds.height / 2, bounds.width, bounds.height);
+      if (image) {
+        const { x, y, width, height } = object.crop ?? { x: 0, y: 0, width: image.width, height: image.height };
+        ctx.drawImage(image, x, y, width, height, -bounds.width / 2, -bounds.height / 2, bounds.width, bounds.height);
+      }
     } else {
       const scale = crop.width / 900;
       const layout=textLayout(object,geometry,ctx);

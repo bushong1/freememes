@@ -1,30 +1,59 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Copy, Crop, Diamond, Download, Eye, EyeOff, FileImage, FolderOpen, Frame, GripVertical, ImagePlus, Layers, LoaderCircle, Maximize, MousePointer2, Move, Pause, Play, Plus, Redo2, ShieldCheck, Sparkles, Type, Undo2, Upload, WandSparkles, RotateCw, X } from 'lucide-react';
-import { canvas, clamp, exportSchedule, formatTime, loadMedia, objectBounds, positionAt, renderScene, visibleAt, upsertKeyframe, applyTextFormatting, resizeObject, canTrimMedia, exportSize, textLayout, updateObjectProperties, canvasSize, updateCanvasPadding, rotationFromDrag, stepMediaFrame, snapshotKeyframes, pasteKeyframeSnapshot } from './engine';
+import { ArrowLeft, ArrowRight, Check, ChevronLeft, ChevronRight, ClipboardPaste, Copy, Crop, Diamond, Download, Eye, EyeOff, FileImage, Frame, GripVertical, ImagePlus, Layers, LoaderCircle, Minus, Move, Pause, Play, Plus, Redo2, RotateCcw, Type, Undo2, Upload, WandSparkles, RotateCw, X } from 'lucide-react';
+import { canvas, cropFromDrag, clamp, exportSchedule, formatTime, loadMedia, objectBounds, positionAt, renderScene, visibleAt, upsertKeyframe, applyTextFormatting, resizeObject, canTrimMedia, exportSize, textLayout, updateObjectProperties, canvasSize, updateCanvasPadding, rotationFromDrag, rotationAt, sizedObjectAt, hasRotation, hasDimensions, stepMediaFrame, snapshotKeyframes, pasteKeyframeSnapshot } from './engine';
 import './styles.css';
 import NewImageDialog from './NewImageDialog';
+import StockMemes from './StockMemes';
+import CropOutline from './CropOutline';
+import LayerCropDialog from './LayerCropDialog';
 import { IconButton } from './editor-controls';
 import Inspector from './Inspector';
 import ResultActions from './ResultActions';
 import usePreview from './usePreview';
 import { createExportSource, prepareMediaFrame } from './video-media';
+import { loadMemes, recentMemes, saveMeme } from './meme-storage';
 
 const uid = () => crypto.randomUUID();
-const makeText = (text = '', y = .5) => ({ id: uid(), type: 'text', text, x: .5, y, width: .92, size: 59, maxFontSize: 1000, font: 'Anton, Impact, "Arial Black", sans-serif', color: '#ffffff', outlineColor: '#161616', shadowColor: '#000000', outline: 2.5, shadow: 5, bold: true, align: 'center', verticalAlign: 'middle', height: .22, rotation: 0, opacity: 100, keyframes: [], easing: 'linear' });
-const initialObjects = [makeText('', .16), makeText('', .88)];
-const initialDoc = { name: 'Untitled masterpiece', crop: { x: 0, y: 0, width: 900, height: 620 }, objects: initialObjects, trim: [0, 3000] };
+const makeText = (text = '', y = .5) => ({ id: uid(), type: 'text', text, allCaps: true, x: .5, y, width: .92, size: 59, maxFontSize: 1000, font: 'Anton, Impact, "Arial Black", sans-serif', color: '#ffffff', outlineColor: '#161616', shadowColor: '#000000', outline: 2.5, shadow: 5, bold: true, align: 'center', verticalAlign: 'middle', height: .22, rotation: 0, opacity: 100, keyframes: [], easing: 'linear' });
+const initialObjects = [makeText('', .88), makeText('', .16)];
+const initialDoc = { name: 'Untitled', crop: { x: 0, y: 0, width: 900, height: 620 }, objects: initialObjects, trim: [0, 3000] };
+
+function useMemeUrl(blob) {
+  const [url, setUrl] = useState();
+  useEffect(() => {
+    if (!blob) {
+      setUrl(undefined);
+      return;
+    }
+    const nextUrl = URL.createObjectURL(blob);
+    setUrl(nextUrl);
+    return () => URL.revokeObjectURL(nextUrl);
+  }, [blob]);
+  return url;
+}
+
+function GalleryMeme({ meme, loading, open, edit }) {
+  const url = useMemeUrl(meme.blob);
+  return <div className="gallery-item">
+    <button onClick={open}><img src={url} alt={meme.name} /><span>{meme.name}<b>{meme.format.toUpperCase()}</b></span></button>
+    <button className="button full-width" disabled={loading || !meme.project} onClick={edit}>Edit meme</button>
+  </div>;
+}
 
 function App() {
   const [media, setMedia] = useState(null);
   const [doc, setDoc] = useState(initialDoc);
-  const [selectedId, setSelectedId] = useState(initialObjects[0].id);
+  const [selectedId, setSelectedId] = useState(initialObjects[1].id);
   const [tool, setTool] = useState('text');
   const [inspector, setInspectorState] = useState('object');
   const [loading, setLoading] = useState(false);
   const [toast, setToast] = useState(null);
+  const [page, setPage] = useState('editor');
   const [modal, setModal] = useState(null);
   const [output, setOutput] = useState(null);
+  const outputUrl = useMemeUrl(modal === 'result' ? output?.blob : null);
   const [creations, setCreations] = useState([]);
   const [exporting, setExporting] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -32,32 +61,45 @@ function App() {
   const [exportWidth, setExportWidth] = useState('original');
   const [exportFps,setExportFps]=useState('auto');
   const [keyframeClipboard,setKeyframeClipboard]=useState(null);
-  const [keyframeAction, setKeyframeAction] = useState('move');
+  const [keyframeAction, setKeyframeAction] = useState('transform');
   const [zoom, setZoom] = useState(100);
   const [historyVersion, setHistoryVersion] = useState(0);
   const [cropDraft, setCropDraft] = useState(null);
   const [dragOver, setDragOver] = useState(false);
+  const [layerDrop,setLayerDrop]=useState(null);
+  const layerDrag=useRef(null);
   const images = useRef(new Map());
+  const layerFiles = useRef(new Map());
+  const mediaSource = useRef(null);
   const history = useRef({ past: [], future: [] });
   const docRef = useRef(doc); docRef.current = doc;
   const canvasRef = useRef(null), surfaceRef = useRef(null);
+  const viewportRef = useRef(null);
+  const textInputRef = useRef(null);
   const baseInput = useRef(null), layerInput = useRef(null);
   const drag = useRef(null), trimDrag = useRef(null), toastTimer = useRef(null);
-  const workerRef = useRef(null), urls = useRef([]);
+  const workerRef = useRef(null);
   const importGeneration = useRef(0);
-  const geometry=canvasSize(doc);
+  const cropSource=cropDraft && media ? {x:0,y:0,width:media.width,height:media.height} : doc.crop;
+  const previewDoc=cropDraft && media ? {...doc,crop:cropSource,objects:[]} : doc;
+  const geometry=canvasSize(previewDoc);
   const selected = doc.objects.find(o => o.id === selectedId);
   const hasMotion = doc.objects.some(o => o.keyframes.length > 0);
+
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current;
+    viewport.scrollLeft = Math.max(0, (viewport.scrollWidth - viewport.clientWidth) / 2);
+  }, [zoom]);
 
   function setInspector(value) {
     setInspectorState(value);
     if (value !== 'canvas') setCropDraft(null);
   }
   useEffect(() => {
-    if (inspector === 'gif' && !canTrimMedia(media)) setInspector('object');
+    if ((inspector === 'gif' && !canTrimMedia(media)) || (inspector === 'animation' && !media?.isAnimated)) setInspector('object');
   },[media,inspector]);
   const notify = useCallback(message => { setToast(message); clearTimeout(toastTimer.current); toastTimer.current = setTimeout(() => setToast(null), 4200); }, []);
-  const {time,setTime,timeRef,playing,setPlaying}=usePreview({media,doc,images,canvasRef,surfaceRef,onError:notify});
+  const {time,setTime,timeRef,playing,setPlaying}=usePreview({media,doc:previewDoc,images,canvasRef,surfaceRef,onError:notify});
   const checkpoint = useCallback(() => {
     history.current.past = [...history.current.past.slice(-49), docRef.current];
     history.current.future = [];
@@ -92,9 +134,10 @@ function App() {
       try {
         await document.fonts.load('59px Anton');
         const response = await fetch('/studio-cat.jpg');
-        const file = new File([await response.blob()], 'a-very-relatable-cat.jpg', { type: 'image/jpeg' });
+        const file = new File([await response.blob()], 'cat.jpg', { type: 'image/jpeg' });
         const m = await loadMedia(file);
         if (!cancelled && importGeneration.current === 0) {
+          mediaSource.current={file};
           setMedia(m); setExportWidth('original');
           setDoc(d => ({ ...d, crop: { x: 0, y: 0, width: m.width, height: m.height } }));
         }
@@ -102,11 +145,19 @@ function App() {
     })();
     return () => { cancelled = true; };
   }, [notify]);
-  useEffect(() => () => { urls.current.forEach(url => URL.revokeObjectURL(url)); workerRef.current?.terminate(); clearTimeout(toastTimer.current); }, []);
+  useEffect(() => () => { workerRef.current?.terminate(); clearTimeout(toastTimer.current); }, []);
+  useEffect(() => {
+    let cancelled = false;
+    loadMemes().then(memes => {
+      if (!cancelled) setCreations(current => recentMemes([...memes, ...current]));
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
   useEffect(() => {
     const handler = e => {
+      if (e.defaultPrevented) return;
       if (modal) { if (e.key === 'Escape') setModal(null); return; }
-      if (e.target.closest('input, textarea, select, [contenteditable]')) return;
+      if (page !== 'editor' || e.target.closest('input, textarea, select, [contenteditable]')) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
       else if ((e.ctrlKey || e.metaKey) && e.key === 'y') { e.preventDefault(); redo(); }
       else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteObject(); }
@@ -118,31 +169,106 @@ function App() {
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [undo, redo, addText, deleteObject, modal,inspector,selected,keyframeClipboard]);
+  }, [undo, redo, addText, deleteObject, modal,page,inspector,selected,keyframeClipboard]);
 
-  async function upload(file, asLayer = false, sourceType, videoSize) {
-    if (!file) return;
+  function showEditor() {
+    setPage('editor');
+    setModal(null);
+  }
+
+  async function upload(file, asLayer = false, sourceType, videoSize, template) {
+    if (!file && !template) return;
     const generation = asLayer ? importGeneration.current : ++importGeneration.current;
     setLoading(true); setPlaying(false);
     try {
+      if (template) {
+        const response = await fetch(template.image);
+        if (!response.ok) throw new Error('Couldn’t load the stock meme image.');
+        const blob = await response.blob();
+        file = new File([blob], template.image.split('/').at(-1), { type: blob.type });
+      }
       const next = await loadMedia(file,{sourceType,videoSize});
       if (!asLayer && generation !== importGeneration.current) { next.dispose?.(); return { ok: false, error: 'A newer image was opened.' }; }
       next.sourceType = sourceType || next.format;
       if (asLayer) {
         if (next.isAnimated) notify('Animated image layers use their first frame. Open it as your background to keep the animation.');
         const imageId = uid(); images.current.set(imageId, next.frames[0].image);
+        layerFiles.current.set(imageId, file);
         const object = { id: uid(), imageId, type: 'image', name: file.name, x: .5, y: .5, width: .38, aspect: next.width / next.height, rotation: 0, opacity: 100, keyframes: [], easing: 'linear' };
         commit(d => ({ ...d, objects: [...d.objects, object] })); setSelectedId(object.id);
         notify('Image added. Drag it into place.');
       } else {
+        const crop = { x: 0, y: 0, width: next.width, height: next.height };
+        const boxes = template?.textBoxes;
+        const templateObjects = template && (boxes?.length
+          ? boxes.map(({ text, x, y, width, height, rotation, align, verticalAlign }) => {
+            const object = makeText(text ?? '');
+            return updateObjectProperties(object, {
+              x: x ?? object.x, y: y ?? object.y, width: width ?? object.width, height: height ?? object.height,
+              rotation: rotation ?? object.rotation, align: align ?? object.align, verticalAlign: verticalAlign ?? object.verticalAlign,
+            }, crop);
+          })
+          : [makeText('', .16), makeText('', .88)]);
+        mediaSource.current={file,sourceType,videoSize};
         setMedia(next); setTime(0); setExportFormat(next.isAnimated ? 'gif' : 'png'); setExportWidth('original');setExportFps('auto');setKeyframeClipboard(null);
-        commit(d => ({ ...d, crop: { x: 0, y: 0, width: next.width, height: next.height }, trim: [0, next.duration], padding: undefined, objects: d.objects.map(o => ({ ...o, ...(o.type === 'text' ? { text: '' } : {}), keyframes: [] })) }), false);
+        commit(d => ({
+          ...d, crop, trim: [0, next.duration], padding: undefined,
+          name: template?.name ?? d.name,
+          objects: templateObjects ?? d.objects.map(o => ({ ...o, ...(o.type === 'text' ? { text: '' } : {}), keyframes: [] })),
+        }), false);
         history.current = { past: [], future: [] }; setHistoryVersion(v => v + 1); setCropDraft(null);
-        notify(`${sourceType === 'youtube' ? 'YouTube animation' : next.format.toUpperCase()} ready. Make it yours.`);
+        if (template) {
+          images.current = new Map();
+          layerFiles.current = new Map();
+          setSelectedId(templateObjects[0].id);
+          setInspector('object');
+          showEditor();
+        } else notify(`${sourceType === 'youtube' ? 'YouTube animation' : next.format.toUpperCase()} ready. Make it yours.`);
       }
       return { ok: true };
     } catch (error) { notify(error.message); return { ok: false, error: error.message }; }
-    finally { setLoading(false); if (baseInput.current) baseInput.current.value = ''; if (layerInput.current) layerInput.current.value = ''; }
+    finally { if (generation === importGeneration.current) setLoading(false); if (baseInput.current) baseInput.current.value = ''; if (layerInput.current) layerInput.current.value = ''; }
+  }
+
+  useEffect(() => {
+    if (page !== 'editor' || inspector !== 'add' || tool !== 'images' || modal || loading) return;
+    const paste = event => {
+      if (event.target.closest?.('input,textarea,select,[contenteditable]')) return;
+      const file = [...(event.clipboardData?.items || [])].find(item => item.kind === 'file' && item.type.startsWith('image/'))?.getAsFile();
+      if (file) { event.preventDefault(); upload(file, true); }
+    };
+    window.addEventListener('paste', paste);
+    return () => window.removeEventListener('paste', paste);
+  }, [inspector, tool, modal, page, loading]);
+
+  async function pasteImageLayer() {
+    if (!navigator.clipboard?.read) { notify('Press Ctrl+V (⌘V on Mac) to paste an image.'); return; }
+    try {
+      const items = await navigator.clipboard.read();
+      for (const item of items) {
+        const type = item.types.find(type => type.startsWith('image/'));
+        if (type) {
+          const blob = await item.getType(type);
+          await upload(new File([blob], `pasted-image.${type.split('/')[1]}`, { type }), true);
+          return;
+        }
+      }
+      notify('Copy an image, then paste it here.');
+    } catch { notify('Clipboard access unavailable. Press Ctrl+V (⌘V on Mac) to paste an image.'); }
+  }
+
+  function typeOnCanvas(e) {
+    if (e.target !== e.currentTarget || selected?.type !== 'text' || modal || cropDraft || loading || playing) return;
+    if (e.defaultPrevented || e.nativeEvent.isComposing || e.ctrlKey || e.metaKey || e.altKey || [...e.key].length !== 1) return;
+
+    e.preventDefault();
+    flushSync(() => {
+      setInspector('object');
+      updateObject({ text: selected.text + e.key });
+    });
+    const input = textInputRef.current;
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
   }
 
   function pointerDown(e, forcedId, mode = 'move') {
@@ -152,7 +278,7 @@ function App() {
     if (inspector === 'canvas' && cropDraft) {
       e.preventDefault(); e.stopPropagation(); e.currentTarget.setPointerCapture(e.pointerId);
       setPlaying(false);
-      drag.current = { mode: 'crop', startX: clamp(x,0,1), startY: clamp((y*geometry.height-(doc.padding?.top || 0))/doc.crop.height,0,1) };
+      drag.current = { mode:mode.startsWith('crop-') ? mode : 'crop-draw', startX:clamp(x*geometry.width,0,cropSource.width), startY:clamp(y*geometry.height-(doc.padding?.top || 0),0,cropSource.height), crop:{...cropDraft}, bounds:cropSource };
       return;
     }
     let object = doc.objects.find(o => o.id === forcedId);
@@ -160,54 +286,75 @@ function App() {
       if (!visibleAt(o,time)) return false;
       const b = objectBounds(o, geometry, time);
       const px = (x * geometry.width - b.x - b.width / 2), py = (y * geometry.height - b.y - b.height / 2);
-      const angle = -(o.rotation || 0) * Math.PI / 180;
+      const angle = -rotationAt(o, time) * Math.PI / 180;
       const rx = px * Math.cos(angle) - py * Math.sin(angle), ry = px * Math.sin(angle) + py * Math.cos(angle);
       return Math.abs(rx) <= b.width / 2 && Math.abs(ry) <= b.height / 2;
     });
     if (!object) { setSelectedId(null); return; }
     e.preventDefault(); e.stopPropagation(); e.currentTarget.setPointerCapture(e.pointerId);
+    if (object.type === 'text' && mode === 'move') surfaceRef.current.focus({ preventScroll: true });
     setPlaying(false); setSelectedId(object.id); checkpoint();
-    drag.current = { id: object.id, startX: x, startY: y, position: positionAt(object, time), object, bounds: objectBounds(object,geometry,time), rotation: object.rotation || 0, mode, startAngle:Math.atan2((y-positionAt(object,time).y)*geometry.height,(x-positionAt(object,time).x)*geometry.width) };
+    const position = positionAt(object, time);
+    drag.current = { id: object.id, time, startX: x, startY: y, position, object, bounds: objectBounds(object,geometry,time), rotation: rotationAt(object,time), mode, startAngle:Math.atan2((y-position.y)*geometry.height,(x-position.x)*geometry.width) };
   }
   function pointerMove(e) {
     if (!drag.current) return;
     const rect = surfaceRef.current.getBoundingClientRect(), d = drag.current;
     const x = (e.clientX - rect.left) / rect.width, y = (e.clientY - rect.top) / rect.height;
-    if (d.mode === 'crop') {
-      const crop = docRef.current.crop;
-      const cropY=clamp((y*geometry.height-(docRef.current.padding?.top || 0))/crop.height,0,1);
-      const left = Math.min(d.startX, clamp(x,0,1)), top = Math.min(d.startY,cropY);
-      const width = Math.max(16, Math.round(Math.abs(d.startX - clamp(x,0,1)) * crop.width));
-      const height = Math.max(16, Math.round(Math.abs(d.startY-cropY) * crop.height));
-      setCropDraft({ x: Math.round(crop.x + Math.min(left * crop.width, crop.width - width)), y: Math.round(crop.y + Math.min(top * crop.height, crop.height - height)), width: Math.min(width, crop.width), height: Math.min(height, crop.height) });
+    if (d.mode.startsWith('crop-')) {
+      const px=clamp(x*geometry.width,0,d.bounds.width),py=clamp(y*geometry.height-(docRef.current.padding?.top || 0),0,d.bounds.height);
+      if(d.mode==='crop-draw'){
+        const width=Math.min(d.bounds.width,Math.max(Math.min(16,d.bounds.width),Math.abs(px-d.startX)));
+        const height=Math.min(d.bounds.height,Math.max(Math.min(16,d.bounds.height),Math.abs(py-d.startY)));
+        setCropDraft({x:Math.round(Math.min(Math.min(px,d.startX),d.bounds.width-width)),y:Math.round(Math.min(Math.min(py,d.startY),d.bounds.height-height)),width:Math.round(width),height:Math.round(height)});
+      } else setCropDraft(cropFromDrag(d.crop,d.bounds,d.mode.slice(5),px-d.startX,py-d.startY));
       return;
     }
     const object = docRef.current.objects.find(o => o.id === d.id);
     if (!object) return;
     if(d.mode==='rotate'){
       const angle=Math.atan2((y-d.position.y)*geometry.height,(x-d.position.x)*geometry.width);
-      updateObject({rotation:rotationFromDrag(d.rotation,d.startAngle,angle,e.shiftKey)},d.id,false);
+      const rotation = rotationFromDrag(d.rotation,d.startAngle,angle,e.shiftKey,object.type === 'text' ? 45 : 15,object.type === 'text' ? 5 : 0);
+      editTransform(object, d.time, { rotation }, hasRotation, false);
     } else if (d.mode.startsWith('resize')) {
       const handle = d.mode.slice(7), angle = -d.rotation * Math.PI / 180;
       const dx = (x-d.startX)*geometry.width, dy = (y-d.startY)*geometry.height;
       const localX = dx*Math.cos(angle)-dy*Math.sin(angle), localY = dx*Math.sin(angle)+dy*Math.cos(angle);
       const horizontal = handle.includes('l') ? -1 : handle.includes('r') ? 1 : 0;
       const vertical = handle.includes('t') ? -1 : handle.includes('b') ? 1 : 0;
-      const fx = horizontal ? Math.max(.05,(d.bounds.width+localX*2*horizontal)/d.bounds.width) : 1;
-      const fy = vertical ? Math.max(.05,(d.bounds.height+localY*2*vertical)/d.bounds.height) : 1;
-      updateObject(resizeObject(d.object,geometry,d.bounds,fx,fy),d.id,false);
+      const fx = horizontal ? Math.max(.05,(d.bounds.width+localX*2*horizontal)/d.bounds.width) : undefined;
+      const fy = vertical ? Math.max(.05,(d.bounds.height+localY*2*vertical)/d.bounds.height) : undefined;
+      editTransform(object, d.time, resizeObject(d.object,geometry,d.bounds,fx,fy), hasDimensions, false);
     } else {
       const pos = { x: clamp(d.position.x+x-d.startX,-.2,1.2), y: clamp(d.position.y+y-d.startY,-.2,1.2) };
-      if (object.keyframes.length) updateObject({ keyframes: upsertKeyframe(object,timeRef.current,pos) },d.id,false);
+      if (object.keyframes.length) updateObject({ keyframes: upsertKeyframe(object,d.time,pos) },d.id,false);
       else updateObject(pos,d.id,false);
     }
   }
   const stopDrag = () => { drag.current = null; };
+  function editTransform(object, at, patch, matches, record = true) {
+    updateObject(object.keyframes.some(matches) ? { keyframes: upsertKeyframe(object, at, patch) } : patch, object.id, record);
+  }
+
+  function dimensionsAt(object, at, dimensions = geometry) {
+    const bounds = objectBounds(object, dimensions, at);
+    const size = object.type === 'text' ? { size: sizedObjectAt(object, at).size ?? 59 } : {};
+    return { width: bounds.width / dimensions.width, height: bounds.height / dimensions.height, ...size };
+  }
+
   function addKeyframe() {
     if (!selected) return;
-    const patch = keyframeAction === 'move' ? { x: positionAt(selected,time).x, y: positionAt(selected,time).y } : { visible: keyframeAction === 'show' };
+    const transform = keyframeAction === 'transform';
+    const { x, y } = positionAt(selected, time);
+    const patch = {
+      ...(transform || keyframeAction === 'move' ? { x, y } : {}),
+      ...(transform || keyframeAction === 'rotate' ? { rotation: rotationAt(selected, time) } : {}),
+      ...(transform || keyframeAction === 'resize' ? dimensionsAt(selected, time) : {}),
+      ...(['show', 'hide'].includes(keyframeAction) ? { visible: keyframeAction === 'show' } : {}),
+    };
     updateObject({ keyframes: upsertKeyframe(selected,time,patch) });
-    notify(`${keyframeAction === 'move' ? 'Position' : keyframeAction === 'show' ? 'Show' : 'Hide'} keyframe added at ${formatTime(time-doc.trim[0])}.`);
+    const labels = { transform: 'Transform', move: 'Position', rotate: 'Rotation', resize: 'Resize', show: 'Show', hide: 'Hide' };
+    notify(`${labels[keyframeAction]} keyframe added at ${formatTime(time-doc.trim[0])}.`);
   }
   function copyKeyframes() {
     if(!selected?.keyframes.length)return;
@@ -221,7 +368,17 @@ function App() {
   }
   function changeFontSize(delta) {
     const object = docRef.current.objects.find(o => o.id === selectedId);
-    if (object?.type === 'text') updateObject({ size: clamp(textLayout(object,canvasSize(docRef.current)).size+delta,1,object.maxFontSize ?? 1000) },object.id,false);
+    if (object?.type !== 'text') return;
+    const dimensions = canvasSize(docRef.current);
+    const size = textLayout(sizedObjectAt(object, time), dimensions).size;
+    setFontSize(size + delta, object, false, dimensions);
+  }
+  function setFontSize(value, object = selected, record = true, dimensions = geometry) {
+    const size = clamp(value, 1, object.maxFontSize ?? 1000);
+    if (object.keyframes.some(hasDimensions)) {
+      const patch = { ...dimensionsAt(object, time, dimensions), size };
+      updateObject({ keyframes: upsertKeyframe(object, time, patch) }, object.id, record);
+    } else updateObject({ size }, object.id, record);
   }
   function applyFormatting() {
     if (selected?.type !== 'text') return;
@@ -237,7 +394,10 @@ function App() {
     if (!selected) return;
     const b = objectBounds(selected,geometry,time);
     const target = value/100*(axis === 'x' ? geometry.width : geometry.height);
-    updateObject(resizeObject(selected,geometry,b,axis === 'x' ? target/b.width : 1,axis === 'y' ? target/b.height : 1));
+    editTransform(selected, time, resizeObject(selected,geometry,b,axis === 'x' ? target/b.width : undefined,axis === 'y' ? target/b.height : undefined), hasDimensions);
+  }
+  function setRotation(rotation) {
+    if (selected) editTransform(selected, time, { rotation: clamp(rotation, -180, 180) }, hasRotation);
   }
   function duplicate() {
     if (!selected) return;
@@ -249,7 +409,69 @@ function App() {
     if (index < 0 || next < 0 || next >= list.length) return;
     [list[index], list[next]] = [list[next], list[index]]; commit({ ...doc, objects: list });
   }
+  function startLayerDrag(event,id) {
+    if(event.button!==0)return;
+    event.preventDefault();event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    layerDrag.current={id,pointerId:event.pointerId};setSelectedId(id);
+  }
+  function moveLayerDrag(event) {
+    const active=layerDrag.current;
+    if(!active || active.pointerId!==event.pointerId)return;
+    event.preventDefault();
+    const row=document.elementFromPoint(event.clientX,event.clientY)?.closest('.layer-row');
+    if(!row || row.dataset.layerId===active.id){active.drop=null;setLayerDrop(null);return;}
+    const rect=row.getBoundingClientRect();
+    active.drop={id:active.id,target:row.dataset.layerId,before:event.clientY<rect.top+rect.height/2};
+    setLayerDrop(active.drop);
+    const panel=row.closest('.inspector-scroll'),box=panel?.getBoundingClientRect();
+    if(box && event.clientY<box.top+35)panel.scrollTop-=12;
+    else if(box && event.clientY>box.bottom-35)panel.scrollTop+=12;
+  }
+  function finishLayerDrag(event,cancel=false) {
+    const active=layerDrag.current;
+    if(!active || active.pointerId!==event.pointerId)return;
+    layerDrag.current=null;setLayerDrop(null);
+    if(event.currentTarget.hasPointerCapture(event.pointerId))event.currentTarget.releasePointerCapture(event.pointerId);
+    if(cancel || !active.drop)return;
+    const list=[...docRef.current.objects].reverse();
+    const from=list.findIndex(object=>object.id===active.id);
+    if(from<0)return;
+    const [object]=list.splice(from,1);
+    const to=list.findIndex(object=>object.id===active.drop.target);
+    if(to<0)return;
+    list.splice(to+(active.drop.before ? 0 : 1),0,object);list.reverse();
+    if(list.some((object,index)=>object.id!==docRef.current.objects[index]?.id))commit(d=>({...d,objects:list}));
+  }
+  function keyboardLayerReorder(event,id) {
+    if(!['ArrowUp','ArrowDown'].includes(event.key))return;
+    event.preventDefault();
+    const list=[...docRef.current.objects],from=list.findIndex(object=>object.id===id),to=from+(event.key==='ArrowUp' ? 1 : -1);
+    if(from<0 || to<0 || to>=list.length)return;
+    [list[from],list[to]]=[list[to],list[from]];commit(d=>({...d,objects:list}));
+  }
   function openCrop() { if (!media) return; setInspector('canvas'); setCropDraft({ ...doc.crop }); }
+  function openLayerCrop() {
+    if (selected?.type !== 'image' || !images.current.has(selected.imageId)) return;
+    setPlaying(false);
+    setModal('layer-crop');
+  }
+  function applyLayerCrop(crop) {
+    if (crop !== selected.crop) {
+      const source = images.current.get(selected.imageId);
+      const before = selected.crop ?? source;
+      const after = crop ?? source;
+      const scaleX = after.width / before.width;
+      const scaleY = after.height / before.height;
+      updateObject({
+        crop, width: selected.width * scaleX,
+        keyframes: selected.keyframes.map(key => hasDimensions(key)
+          ? { ...key, width: key.width * scaleX, height: key.height * scaleY }
+          : key),
+      });
+    }
+    setModal(null);
+  }
   function cropRatio(ratio) {
     const base = cropDraft || doc.crop;
     let w = base.width, h = w / ratio;
@@ -301,6 +523,12 @@ function App() {
 
   async function generate() {
     if (!media || exporting) return;
+    const renderImages = images.current;
+    const imageIds = new Set(doc.objects.filter(object => object.type === 'image').map(object => object.imageId));
+    const project = mediaSource.current ? {
+      source: mediaSource.current, doc: structuredClone(doc), selectedId, exportWidth, exportFps,
+      layerFiles: new Map([...imageIds].map(id => [id, layerFiles.current.get(id)])),
+    } : null;
     setPlaying(false); setExporting(true); setProgress(0);
     const exportTime=timeRef.current;
     let exportSource;
@@ -312,7 +540,7 @@ function App() {
       let blob,gifStats;
       if (exportFormat === 'png') {
         await prepareMediaFrame(exportMedia,exportTime);
-        renderScene(target, exportMedia, doc, exportTime, images.current, width);
+        renderScene(target, exportMedia, doc, exportTime, renderImages, width);
         blob = await new Promise((resolve, reject) => target.toBlob(b => b ? resolve(b) : reject(new Error('The image could not be generated.')), 'image/png'));
       } else {
         const schedule = exportSchedule(media, doc.trim[0], doc.trim[1], hasMotion, doc.objects.flatMap(o => o.keyframes),exportFps);
@@ -327,7 +555,7 @@ function App() {
           await request({ type: 'start', width: target.width, height: target.height });
           for (let i = 0; i < schedule.length; i++) {
             await prepareMediaFrame(exportMedia,schedule[i].time);
-            renderScene(target, exportMedia, doc, schedule[i].time, images.current, width, true);
+            renderScene(target, exportMedia, doc, schedule[i].time, renderImages, width, true);
             const pixels = target.getContext('2d').getImageData(0, 0, target.width, target.height).data.buffer;
             await request({ type: 'frame', pixels, delay: schedule[i].delay }, [pixels]);
             setProgress(Math.round((i + 1) / schedule.length * 100));
@@ -337,64 +565,114 @@ function App() {
           gifStats={frames:schedule.length,duration,fps:Math.round(schedule.length*1000/duration*1000)/1000};
         } finally { worker.terminate(); workerRef.current = null; }
       }
-      const url = URL.createObjectURL(blob); urls.current.push(url);
-      const result = { url, blob, name: doc.name, format: exportFormat, width: target.width, height: target.height, id: uid(),...gifStats };
-      setOutput(result); setCreations(prev => [result, ...prev]); setModal('result');
+      const result = { blob, name: doc.name, format: exportFormat, width: target.width, height: target.height, id: uid(), createdAt: Date.now(), project, ...gifStats };
+      try {
+        await saveMeme(result);
+      } catch {
+        notify('Couldn’t save this meme in the browser. Download it to keep a copy.');
+      }
+      setOutput(result); setCreations(prev => recentMemes([result, ...prev])); setModal('result');
     } catch (error) { notify(`Export failed: ${error.message}`); }
     finally { exportSource?.dispose(); setExporting(false); }
+  }
+  async function editCreation(creation) {
+    if (!creation.project || loading) return;
+    const generation=++importGeneration.current;
+    setLoading(true);setPlaying(false);
+    try {
+      const saved=creation.project;
+      const restoredImages = new Map();
+      for (const [id, file] of saved.layerFiles) {
+        const layer = await loadMedia(file);
+        restoredImages.set(id, layer.frames[0].image);
+      }
+      const restored=await loadMedia(saved.source.file,saved.source);
+      if(generation!==importGeneration.current){restored.dispose?.();return;}
+      restored.sourceType=saved.source.sourceType || restored.format;
+      mediaSource.current=saved.source;
+      images.current=restoredImages;
+      layerFiles.current=new Map(saved.layerFiles);
+      setMedia(restored);commit(structuredClone(saved.doc),false);
+      setSelectedId(saved.selectedId);setExportFormat(creation.format);setExportWidth(saved.exportWidth);setExportFps(saved.exportFps);
+      history.current={past:[],future:[]};setHistoryVersion(v=>v+1);
+      setCropDraft(null);setKeyframeClipboard(null);setTime(saved.doc.trim[0]);showEditor();
+    } catch(error){notify(`Could not reopen creation: ${error.message}`);}
+    finally{setLoading(false);}
+  }
+
+  function applyPreset(value) {
+    const presets={
+      classic:{font:'Anton, Impact, "Arial Black", sans-serif',bold:true,color:'#ffffff',outline:2.5,shadow:5},
+      subtitles:{font:'"DM Sans", sans-serif',bold:true,color:'#ffffff',outline:0,shadow:8},
+      captions:{font:'"Courier New", monospace',bold:true,color:'#ffffff',outline:0,shadow:16}
+    };
+    const formatting={...presets[value],outlineColor:'#161616',shadowColor:'#000000'};
+    if(selected?.type==='text')updateObject(formatting);
+    else {const object={...makeText(),...formatting};commit(d=>({...d,objects:[...d.objects,object]}));setSelectedId(object.id);}
   }
   const bounds = !playing && selected && visibleAt(selected,time) && media ? objectBounds(selected, geometry, time) : null;
   const draft = cropDraft || doc.crop;
   const tools = [{ id:'text',icon:Type,label:'Text' },{ id:'images',icon:ImagePlus,label:'Images' }];
 
-  return <div className="app-shell" onDragOver={e => { e.preventDefault(); if (e.dataTransfer.types.includes('Files')) setDragOver(true); }} onDrop={e => { e.preventDefault(); setDragOver(false); upload(e.dataTransfer.files[0]); }}>
+  const addObjects=<div className="add-objects">            <div className="panel-heading">Add Objects</div>
+            <div className="tool-grid">{tools.map(({ id, icon: Icon, label }) => <button key={id} className={`tool-button ${tool === id ? 'active' : ''}`} onClick={() => setTool(id)}><Icon size={20} /><span>{label}</span>{tool === id && <span className="tool-dot" />}</button>)}</div>
+
+            <div className="tool-content">
+              {tool === 'text' && <><button className="button add-text-button" onClick={addText}><Plus size={17} />Add text <kbd>T</kbd></button></>}
+              {tool === 'images' && <><button className="upload-zone" disabled={loading} onClick={() => layerInput.current.click()}><ImagePlus size={26} /><strong>Add an image layer</strong><span>PNG, JPG, WebP, or GIF’s first frame</span></button><button className="button full-width" disabled={loading} onClick={pasteImageLayer}><ClipboardPaste size={15} />Paste image</button><p className="muted-text">Ctrl+V / ⌘V to paste an image.</p></>}
+
+            </div>
+
+</div>;
+  const layers=<div className="layers-panel"><div className="layers-heading"><span><Layers size={14} /> Layers <b>{doc.objects.length}</b></span><IconButton icon={Plus} label="Add text layer" onClick={addText} /></div><div className="layer-list">{[...doc.objects].reverse().map((o, i) => <div key={o.id} data-layer-id={o.id} className={`layer-row ${selectedId === o.id ? 'selected' : ''} ${layerDrop?.target===o.id ? layerDrop.before ? 'drop-before' : 'drop-after' : ''}`}><button className="layer-drag-handle" aria-label={`Reorder layer ${i+1}`} title="Drag to reorder · Arrow keys to move" onPointerDown={e=>startLayerDrag(e,o.id)} onPointerMove={moveLayerDrag} onPointerUp={e=>finishLayerDrag(e)} onPointerCancel={e=>finishLayerDrag(e,true)} onLostPointerCapture={e=>finishLayerDrag(e,true)} onKeyDown={e=>keyboardLayerReorder(e,o.id)}><GripVertical size={16}/></button><button className="layer-select" onClick={() => setSelectedId(o.id)}><span className="layer-type">{o.type === 'text' ? <Type size={14} /> : <FileImage size={14} />}</span><span>{o.type === 'text' ? o.text.replaceAll('\n', ' ') || 'Empty text' : o.name}</span>{o.keyframes.length > 0 && <Diamond size={10} className="purple" />}</button><IconButton icon={o.hidden ? EyeOff : Eye} label={o.hidden ? 'Show layer' : 'Hide layer'} onClick={() => updateObject({ hidden: !o.hidden }, o.id)} /></div>)}</div><div className="base-layer"><FileImage size={13} /><span>Background</span><span>{media?.sourceType === 'youtube' ? 'YOUTUBE' : media?.format?.toUpperCase() || 'IMAGE'}</span></div></div>;
+  return <div className="app-shell" onDragOver={e => { e.preventDefault(); if (page === 'editor' && e.dataTransfer.types.includes('Files')) setDragOver(true); }} onDrop={e => { e.preventDefault(); setDragOver(false); if (page === 'editor') upload(e.dataTransfer.files[0]); }}>
     <input ref={baseInput} type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif" hidden onChange={e => upload(e.target.files[0])} />
     <input ref={layerInput} type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" hidden onChange={e => upload(e.target.files[0], true)} />
     <header className="topbar">
-      <a className="brand" href="/" aria-label="FreeMemes home"><span className="brand-icon"><Frame size={23} strokeWidth={2.4} /></span>Free<span className="brand-light">Memes</span><span className="beta">BETA</span></a>
-      <nav><button className="nav-active" onClick={() => setModal(null)}>Editor</button><button onClick={() => setModal('creations')}>My creations <span className="nav-count">{creations.length}</span></button></nav>
-      <div className="topbar-end"><span className="local-badge"><span /> Edited in your browser</span><button className="help-button" onClick={() => setModal('help')}><CircleHelp size={16} /><span>Quick guide</span></button><span className="avatar">Y<span /></span></div>
+      <a className="brand" href="/" aria-label="FreeMemes home"><span className="brand-icon"><img src="/tuxedo-pooh.svg" alt="" /></span>Free<span className="brand-light">Memes</span></a>
+      <nav aria-label="Main navigation">
+        <button className={page === 'stock' && modal !== 'creations' ? 'nav-active' : ''} aria-current={page === 'stock' && modal !== 'creations' ? 'page' : undefined}
+          onClick={() => { setPlaying(false); setModal(null); setPage('stock'); }}>Stock memes</button>
+        <button className={page === 'editor' && modal !== 'creations' ? 'nav-active' : ''} aria-current={page === 'editor' && modal !== 'creations' ? 'page' : undefined} onClick={showEditor}>Editor</button>
+        <button className={modal === 'creations' ? 'nav-active' : ''} onClick={() => setModal('creations')}>My memes <span className="nav-count">{creations.length}</span></button>
+      </nav>
     </header>
 
     <main>
 
-      <section className="workspace">
-        <div className="project-bar"><div className="project-name"><span className="project-icon"><FileImage size={16} /></span><input aria-label="Project name" value={doc.name} onChange={e => commit({ ...doc, name: e.target.value })} /><span className="project-dot">•</span><span className="draft-badge">DRAFT</span></div><div className="project-actions"><span><ShieldCheck size={13} /> Private by design</span><button className="button upload-button" disabled={loading} onClick={() => { setPlaying(false); setModal('new'); }}>{loading ? <LoaderCircle className="spin" size={15} /> : <ImagePlus size={15} />} New image</button><button className="button primary" disabled={!media || exporting} onClick={generate}>{exporting ? <LoaderCircle className="spin" size={15} /> : <WandSparkles size={15} />}{exporting ? `Generating ${progress}%` : 'Generate'}{!exporting && <ArrowRight size={15} />}</button></div></div>
+      {page === 'stock' && <StockMemes loading={loading || exporting} onOpen={template => upload(null, false, undefined, undefined, template)} />}
+      <section className="workspace" hidden={page !== 'editor'}>
+        <div className="project-bar"><div className="project-name"><span className="project-icon"><FileImage size={16} /></span><input aria-label="Project name" value={doc.name} onChange={e => commit({ ...doc, name: e.target.value })} /></div><div className="project-actions"><div className="canvas-controls"><IconButton icon={Undo2} label="Undo (⌘Z)" disabled={!history.current.past.length} onClick={undo} /><IconButton icon={Redo2} label="Redo (⌘⇧Z)" disabled={!history.current.future.length} onClick={redo} /><span className="divider" /><IconButton icon={Minus} label="Zoom out" disabled={zoom === 25} onClick={() => setZoom(value => Math.max(25, value - 25))} /><span className="zoom-level" aria-live="polite">{zoom}%</span><IconButton icon={Plus} label="Zoom in" disabled={zoom === 200} onClick={() => setZoom(value => Math.min(200, value + 25))} /><IconButton icon={RotateCcw} label="Reset zoom" onClick={() => setZoom(100)} /></div><button className="button upload-button" disabled={loading} onClick={() => { setPlaying(false); setModal('new'); }}>{loading ? <LoaderCircle className="spin" size={15} /> : <ImagePlus size={15} />} New image</button><button className="button primary" disabled={!media || exporting} onClick={generate}>{exporting ? <LoaderCircle className="spin" size={15} /> : <WandSparkles size={15} />}{exporting ? `Generating ${progress}%` : 'Generate'}{!exporting && <ArrowRight size={15} />}</button></div></div>
 
         <div className="editor-grid">
-          <aside className="toolbox">
-            <div className="panel-heading">THE TOOLKIT <span>LET’S MAKE IT</span></div>
-            <div className="tool-grid">{tools.map(({ id, icon: Icon, label }) => <button key={id} className={`tool-button ${tool === id ? 'active' : ''}`} onClick={() => setTool(id)}><Icon size={20} /><span>{label}</span>{tool === id && <span className="tool-dot" />}</button>)}</div>
 
-            <div className="tool-content">
-              {tool === 'text' && <><div className="section-title"><h3>A few words go a long way.</h3><p>Add a thought. Or the punchline.</p></div><button className="button add-text-button" onClick={addText}><Plus size={17} /> Add text <kbd>T</kbd></button><div className="small-label">TRY A STYLE</div><div className="text-presets"><button onClick={() => selected?.type === 'text' ? updateObject({ font: 'Anton, Impact, "Arial Black", sans-serif', bold: true, color: '#ffffff', outline: 2.5, shadow: 5 }) : addText()}><span className="preset-classic">CLASSIC</span><span>The original meme energy</span><ArrowRight size={14} /></button><button onClick={() => selected?.type === 'text' ? updateObject({ font: '"DM Sans", sans-serif', bold: true, color: '#ffffff', outline: 0, shadow: 8 }) : addText()}><span className="preset-clean">Keep it simple.</span><span>A little less loud</span><ArrowRight size={14} /></button><button onClick={() => selected?.type === 'text' ? updateObject({ font: 'Anton, Impact, "Arial Black", sans-serif', bold: true, color: '#d7ff83', outline: 0, shadow: 6 }) : addText()}><span className="preset-bold">BIG MOOD.</span><span>For the main character</span><ArrowRight size={14} /></button></div><div className="tip"><MousePointer2 size={15} /><span>Click any text on the canvas to edit it. Drag to find its happy place.</span></div></>}
-              {tool === 'images' && <><div className="section-title"><h3>A picture inside a picture.</h3><p>Stickers, reaction faces, anything.</p></div><button className="upload-zone" onClick={() => layerInput.current.click()}><ImagePlus size={26} /><strong>Add an image layer</strong><span>PNG, JPG, WebP, or GIF’s first frame</span></button><button className="button full-width" onClick={() => { setPlaying(false); setModal('new'); }}><Upload size={15} /> Replace background</button><div className="tip"><Layers size={15} /><span>Transparent PNGs make great stickers. Resize using the side or corner handles.</span></div></>}
-
-            </div>
-
-            <div className="layers-panel"><div className="layers-heading"><span><Layers size={14} /> Layers <b>{doc.objects.length}</b></span><IconButton icon={Plus} label="Add text layer" onClick={addText} /></div><div className="layer-list">{[...doc.objects].reverse().map((o, i) => <div key={o.id} className={`layer-row ${selectedId === o.id ? 'selected' : ''}`}><button className="layer-select" onClick={() => setSelectedId(o.id)}><GripVertical size={12} className="grip" /><span className="layer-type">{o.type === 'text' ? <Type size={14} /> : <FileImage size={14} />}</span><span>{o.type === 'text' ? o.text.replaceAll('\n', ' ') || 'Empty text' : o.name}</span>{o.keyframes.length > 0 && <Diamond size={10} className="purple" />}</button><IconButton icon={o.hidden ? EyeOff : Eye} label={o.hidden ? 'Show layer' : 'Hide layer'} onClick={() => updateObject({ hidden: !o.hidden }, o.id)} /></div>)}</div><div className="base-layer"><FileImage size={13} /><span>Background</span><span>{media?.sourceType === 'youtube' ? 'YOUTUBE' : media?.format?.toUpperCase() || 'IMAGE'}</span></div></div>
-          </aside>
 
           <section className="canvas-column">
-            <div className="canvas-toolbar"><div className="file-label"><span className={`file-dot ${media?.isAnimated ? 'gif-dot' : ''}`} /><span>{media?.name || 'Your canvas'}</span><span className="file-kind">{media?.sourceType === 'youtube' ? 'YOUTUBE' : media?.format?.toUpperCase() || 'IMAGE'}</span></div><div className="canvas-controls"><IconButton icon={Undo2} label="Undo (⌘Z)" disabled={!history.current.past.length} onClick={undo} /><IconButton icon={Redo2} label="Redo (⌘⇧Z)" disabled={!history.current.future.length} onClick={redo} /><span className="divider" /><button className="zoom-control" title="Change canvas zoom" onClick={() => setZoom(z => z === 100 ? 75 : z === 75 ? 50 : 100)}>{zoom}%<ChevronDown size={12} /></button><IconButton icon={Maximize} label="Fit canvas to workspace" onClick={() => setZoom(100)} /></div></div>
+
             <div className="canvas-workarea">
               <div className="canvas-dimensions">{Math.round(geometry.width)} <span>×</span> {Math.round(geometry.height)} px</div>
-              <div className="canvas-fit" style={{ width: `${zoom}%` }}><div ref={surfaceRef} className="canvas-surface" style={{ aspectRatio: `${geometry.width} / ${geometry.height}` }} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={stopDrag} onPointerCancel={stopDrag}>
+              <div ref={viewportRef} className={zoom > 100 ? 'canvas-viewport zoomed' : 'canvas-viewport'} role="region" aria-label="Canvas viewport" tabIndex={zoom > 100 ? 0 : undefined}>
+              <div className="canvas-fit" style={{ width: `${zoom}%`, '--canvas-zoom': zoom / 100 }}><div ref={surfaceRef} className="canvas-surface" tabIndex={-1} style={{ aspectRatio: `${geometry.width} / ${geometry.height}` }} onKeyDown={typeOnCanvas} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={stopDrag} onPointerCancel={stopDrag}>
                 <canvas ref={canvasRef} aria-label="Image and GIF editing canvas" />
                 {!media && <button className="empty-canvas" onClick={() => { setPlaying(false); setModal('new'); }}><ImagePlus size={40} /><strong>Your next great idea starts here.</strong><span>Upload an image or GIF</span></button>}
-                {bounds && !cropDraft && <div className="selection-box" style={{ left: `${bounds.x / geometry.width * 100}%`, top: `${bounds.y / geometry.height * 100}%`, width: `${bounds.width / geometry.width * 100}%`, height: `${bounds.height / geometry.height * 100}%`, transform: `rotate(${selected.rotation || 0}deg)` }} onPointerDown={e => pointerDown(e, selectedId)}><div className="selection-label"><Move size={10} />{selected.type === 'text' ? 'Text' : 'Image'}</div><span className="selection-rotation-stem" /><button className="selection-rotate" aria-label="Rotate object" title="Drag to rotate · Shift snaps to 15°" onPointerDown={e => pointerDown(e,selectedId,'rotate')}><RotateCw size={12} /></button>{['tl','t','tr','r','br','b','bl','l'].map(c => <span key={c} className={`selection-handle ${c}`} onPointerDown={e => pointerDown(e, selectedId, `resize-${c}`)} />)}</div>}
-                {inspector === 'canvas' && cropDraft && <div className="crop-preview" style={{ left: `${(draft.x - doc.crop.x) / doc.crop.width * 100}%`, top: `${(draft.y - doc.crop.y + (doc.padding?.top || 0)) / geometry.height * 100}%`, width: `${draft.width / doc.crop.width * 100}%`, height: `${draft.height / geometry.height * 100}%` }}><span /><span /><span /><span /><div>{draft.width} × {draft.height}</div></div>}
+                {media && !playing && !cropDraft && doc.objects.filter(object => object.type === 'text' && object.id !== selectedId && visibleAt(object,time)).map(object => {
+                  const box = objectBounds(object,geometry,time);
+                  return <div key={object.id} className="text-box-outline" aria-hidden="true" style={{left:`${box.x/geometry.width*100}%`,top:`${box.y/geometry.height*100}%`,width:`${box.width/geometry.width*100}%`,height:`${box.height/geometry.height*100}%`,transform:`rotate(${rotationAt(object,time)}deg)`}} />;
+                })}
+                {bounds && !cropDraft && <div className="selection-box" style={{ left: `${bounds.x / geometry.width * 100}%`, top: `${bounds.y / geometry.height * 100}%`, width: `${bounds.width / geometry.width * 100}%`, height: `${bounds.height / geometry.height * 100}%`, transform: `rotate(${rotationAt(selected,time)}deg)` }} onPointerDown={e => pointerDown(e, selectedId)}><div className="selection-label"><Move size={10} />{selected.type === 'text' ? 'Text' : 'Image'}</div><span className="selection-rotation-stem" /><button className="selection-rotate" aria-label="Rotate object" title={selected.type === 'text' ? 'Drag to rotate · Snaps near 45° intervals · Shift locks to 45°' : 'Drag to rotate · Shift snaps to 15°'} onPointerDown={e => pointerDown(e,selectedId,'rotate')}><RotateCw size={12} /></button>{['tl','t','tr','r','br','b','bl','l'].map(c => <span key={c} className={`selection-handle ${c}`} onPointerDown={e => pointerDown(e, selectedId, `resize-${c}`)} />)}</div>}
+                {inspector === 'canvas' && cropDraft && <CropOutline crop={{ ...draft, y: draft.y + (doc.padding?.top || 0) }} source={geometry} onDrag={(e, handle) => pointerDown(e,null,`crop-${handle}`)} />}
+
               </div></div>
-              <div className="canvas-hint"><MousePointer2 size={13} /><span>Drag to position. Create something uniquely you.</span></div>
-              <div className="canvas-quick"><button onClick={addText}><Type size={14} /> Add text</button><span /><button onClick={() => layerInput.current.click()}><ImagePlus size={14} /> Add image</button></div>
+              </div>
+              {cropDraft && <div className="crop-actions"><button className="button primary" onClick={applyCrop}><Check size={15} />Apply crop</button></div>}
               {loading && <div className="loading-overlay"><LoaderCircle size={28} className="spin" /><span>Opening your file…</span></div>}
             </div>
 
-            {(media?.isAnimated || hasMotion) && <div className="preview-playback"><IconButton icon={ChevronLeft} label="Previous frame" onClick={() => stepFrame(-1)} /><button className="play-button" aria-label={playing ? 'Pause preview' : 'Play preview'} onClick={() => setPlaying(p => !p)}>{playing ? <Pause size={15} fill="currentColor" /> : <Play size={15} fill="currentColor" />}</button><IconButton icon={ChevronRight} label="Next frame" onClick={() => stepFrame(1)} /><span className="time-display">{formatTime(clamp(time-doc.trim[0],0,doc.trim[1]-doc.trim[0]))} / {formatTime(doc.trim[1]-doc.trim[0])}</span><button className="text-button" onClick={() => setInspector(canTrimMedia(media) ? 'gif' : 'animation')}>{canTrimMedia(media) ? 'Edit GIF timeline' : 'Edit animation'}<ArrowRight size={12} /></button></div>}
+            {(media?.isAnimated || hasMotion) && <div className="preview-playback"><IconButton icon={ChevronLeft} label="Previous frame" onClick={() => stepFrame(-1)} /><button className="play-button" aria-label={playing ? 'Pause preview' : 'Play preview'} onClick={() => setPlaying(p => !p)}>{playing ? <Pause size={15} fill="currentColor" /> : <Play size={15} fill="currentColor" />}</button><IconButton icon={ChevronRight} label="Next frame" onClick={() => stepFrame(1)} /><span className="time-display">{formatTime(clamp(time-doc.trim[0],0,doc.trim[1]-doc.trim[0]))} / {formatTime(doc.trim[1]-doc.trim[0])}</span>{media?.isAnimated && <button className="text-button" onClick={() => setInspector(canTrimMedia(media) ? 'gif' : 'animation')}>{canTrimMedia(media) ? 'Edit GIF timeline' : 'Edit animation'}<ArrowRight size={12} /></button>}</div>}
 
           </section>
 
-          <Inspector {...{ inspector,setInspector,media,doc,selected,time,setTime,playing,setPlaying,stepFrame,hasMotion,updateObject,addText,checkpoint,changeFontSize,applyFormatting,setPosition,scaleSelected,duplicate,reorder,deleteObject,cropDraft,setCropDraft,openCrop,cropRatio,applyCrop,setPadding,setTrim,dragTrim,commit,keyframeAction,setKeyframeAction,addKeyframe,copyKeyframes,pasteKeyframes,keyframeClipboard,exportFormat,setExportFormat,exportWidth,setExportWidth,exportFps,setExportFps }} />
+          <Inspector textInputRef={textInputRef} {...{ inspector,setInspector,addObjects,layers,media,doc,selected,time,setTime,playing,setPlaying,stepFrame,hasMotion,updateObject,addText,checkpoint,changeFontSize,setFontSize,applyFormatting,applyPreset,setPosition,scaleSelected,setRotation,duplicate,reorder,deleteObject,cropDraft,setCropDraft,openCrop,openLayerCrop,cropRatio,applyCrop,setPadding,setTrim,dragTrim,commit,keyframeAction,setKeyframeAction,addKeyframe,copyKeyframes,pasteKeyframes,keyframeClipboard,exportFormat,setExportFormat,exportWidth,setExportWidth,exportFps,setExportFps }} />
 
         </div>
       </section>
@@ -404,10 +682,15 @@ function App() {
     {toast && <div className="toast" role="status"><Check size={16} /><span>{toast}</span><button aria-label="Dismiss notification" onClick={() => setToast(null)}><X size={14} /></button></div>}
     {dragOver && <div className="drop-overlay" onDragLeave={e => { if (e.target === e.currentTarget) setDragOver(false); }}><div><Upload size={44} /><h2>Drop a little inspiration.</h2><p>Your image or GIF is about to become something great.</p></div></div>}
     {modal === 'new' && <NewImageDialog onImport={(file,sourceType,videoSize) => upload(file,false,sourceType,videoSize)} onClose={() => setModal(null)} />}
-    {modal && modal !== 'new' && <div className="modal-backdrop" onClick={() => setModal(null)}><section className={`modal ${modal === 'result' ? 'result-modal' : ''}`} role="dialog" aria-modal="true" aria-label={modal === 'result' ? 'Your generated creation' : modal === 'help' ? 'Quick guide' : 'My creations'} onClick={e => e.stopPropagation()}><IconButton icon={X} label="Close dialog" className="modal-close" onClick={() => setModal(null)} />
-      {modal === 'result' && output && <><span className="modal-eyebrow"><Sparkles size={14} /> FRESH OUT OF YOUR IMAGINATION</span><h2>That’s a good one.</h2><p>Your creation is ready for its moment.</p><div className="result-image-wrap"><img src={output.url} alt={output.name || 'Your generated creation'} /></div><div className="result-meta"><span>{output.width} × {output.height} · {output.format.toUpperCase()} · {(output.blob.size/1024).toFixed(0)} KB{output.format==='gif' && Number.isFinite(output.fps) && ` · ${output.fps} FPS · ${(output.duration/1000).toFixed(2)}s`}</span></div><ResultActions output={output} onNotify={notify} /><button className="text-button full-width" onClick={() => setModal(null)}><ArrowLeft size={13} /> Back to the canvas</button></>}
-      {modal === 'help' && <><span className="modal-eyebrow"><Sparkles size={14} /> A QUICK TOUR</span><h2>From idea to “send it.”</h2><div className="help-steps"><div><span>01</span><div><h3>Bring your own pixels.</h3><p>Use New image to paste, upload, or import a URL. PNG, GIF, WebP, JPEG, and AVIF are detected automatically. YouTube links import up to 60 seconds from their timestamp. Local uploads stay in your browser.</p></div></div><div><span>02</span><div><h3>Make it yours.</h3><p>Add text and images, then drag to position. Adjust colors, outlines, shadows, and crops with the side panels.</p></div></div><div><span>03</span><div><h3>Give it a little movement.</h3><p>Open Animation on the right and add a position, show, or hide keyframe. Move the playhead forward and drag your layer to create another. Trim animated GIFs in the GIF tab. Press Space to play or pause.</p></div></div><div><span>04</span><div><h3>Release it into the group chat.</h3><p>Choose PNG or GIF and click Generate. Copy PNG images directly. To share an animated GIF, download it and attach or drag the downloaded file into your message; right-click Copy image may copy only a still frame. Use Share GIF when available.</p></div></div></div><button className="button primary full-width" onClick={() => setModal(null)}>Let’s make something <ArrowRight size={15} /></button></>}
-      {modal === 'creations' && <><span className="modal-eyebrow"><FolderOpen size={14} /> YOUR SESSION GALLERY</span><h2>Good ideas live here.</h2><p>Creations from this session. Download your favorites before you leave.</p>{!creations.length ? <div className="gallery-empty"><FileImage size={40} /><h3>Your first masterpiece awaits.</h3><p>Hit Generate when your creation feels just right.</p><button className="button primary" onClick={() => setModal(null)}>Back to creating <ArrowRight size={14} /></button></div> : <div className="gallery-grid">{creations.map(c => <button key={c.id} onClick={() => { setOutput(c); setModal('result'); }}><img src={c.url} alt={c.name} /><span>{c.name}<b>{c.format.toUpperCase()}</b></span></button>)}</div>}</>}
+    {modal === 'layer-crop' && selected?.type === 'image' && <LayerCropDialog source={images.current.get(selected.imageId)}
+      initialCrop={selected.crop} onClose={() => setModal(null)} onApply={applyLayerCrop} />}
+    {['result', 'creations'].includes(modal) && <div className="modal-backdrop" onClick={() => setModal(null)}><section className={`modal ${modal === 'result' ? 'result-modal' : ''}`} role="dialog" aria-modal="true" aria-label={modal === 'result' ? 'Your generated creation' : 'My memes'} onClick={e => e.stopPropagation()}><IconButton icon={X} label="Close dialog" className="modal-close" onClick={() => setModal(null)} />
+      {modal === 'result' && output && outputUrl && <><div className="result-image-wrap"><img src={outputUrl} alt={output.name || 'Your generated creation'} /></div><div className="result-meta"><span>{output.width} × {output.height} · {output.format.toUpperCase()} · {(output.blob.size/1024).toFixed(0)} KB{output.format==='gif' && Number.isFinite(output.fps) && ` · ${output.fps} FPS · ${(output.duration/1000).toFixed(2)}s`}</span></div><button className="button full-width" disabled={loading || !output.project} onClick={()=>editCreation(output)}>Edit meme</button><ResultActions output={{ ...output, url: outputUrl }} onNotify={notify} /><button className="text-button full-width" onClick={showEditor}><ArrowLeft size={13} /> Back to the canvas</button></>}
+      {modal === 'creations' && <>
+        <h2>My memes</h2><p>This browser keeps your 3 latest GIFs and 10 latest pictures.</p>
+        {!creations.length ? <div className="gallery-empty"><FileImage size={40} /><h3>No saved memes yet</h3><p>Generate a meme to add it here.</p><button className="button primary" onClick={showEditor}>Back to the canvas <ArrowRight size={14} /></button></div>
+          : <div className="gallery-grid">{creations.map(meme => <GalleryMeme key={meme.id} meme={meme} loading={loading} open={() => { setOutput(meme); setModal('result'); }} edit={() => editCreation(meme)} />)}</div>}
+      </>}
     </section></div>}
   </div>;
 }

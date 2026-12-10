@@ -32,12 +32,12 @@ const bytesFromResult = async () => {
 };
 try {
   await page.goto('http://freememes.local/');
-  await page.waitForFunction(() => document.querySelector('.file-label')?.textContent.includes('a-very-relatable-cat'));
+  await page.waitForFunction(() => document.querySelector('.source-name')?.textContent === 'cat.jpg');
   await page.evaluate(() => document.fonts.ready);
   await page.screenshot({ path: 'test-results/desktop.png', fullPage: true });
   assert.equal(await page.locator('.layer-row').count(), 2);
   await page.getByRole('button',{name:'New image',exact:true}).click();
-  await page.getByRole('dialog',{name:'Bring your own pixels.'}).waitFor();
+  await page.getByRole('dialog',{name:'New image',exact:true}).waitFor();
   await page.screenshot({path:'test-results/new-image-dialog.png',fullPage:true});
   const pasted=[...await readFile('public/studio-cat.jpg')];
   await page.evaluate(bytes => {
@@ -47,7 +47,7 @@ try {
     document.querySelector('.new-image-modal').dispatchEvent(new ClipboardEvent('paste',{clipboardData:clipboard,bubbles:true,cancelable:true}));
   },pasted);
   await page.waitForFunction(() => !document.querySelector('.new-image-modal'));
-  assert.equal(await page.locator('.file-kind').textContent(),'JPEG');
+  assert.equal(await page.locator('.base-layer>span:last-child').textContent(),'JPEG');
   const remoteJpeg=await readFile('public/studio-cat.jpg');
   await context.route('**/api/import',async route => {
     const {url}=route.request().postDataJSON();
@@ -60,11 +60,11 @@ try {
   await page.getByText('YouTube video detected',{exact:true}).waitFor();
   await page.getByRole('button',{name:'Import YouTube video',exact:true}).click();
   await page.getByRole('alert').filter({hasText:'earlier starting point'}).waitFor();
-  assert.match(await page.locator('.file-label').textContent(),/pasted-cat/);
+  assert.match(await page.locator('.source-name').textContent(),/pasted-cat/);
   await page.getByRole('textbox',{name:'Image or YouTube URL',exact:true}).fill('https://example.com/remote-cat.webp');
   await page.getByRole('button',{name:'Load image',exact:true}).click();
   await page.waitForFunction(() => !document.querySelector('.new-image-modal'));
-  assert.equal(await page.locator('.file-kind').textContent(),'JPEG');
+  assert.equal(await page.locator('.base-layer>span:last-child').textContent(),'JPEG');
   console.log('PASS: New image dialog, clipboard paste, URL import, content detection, and out-of-range YouTube timestamp error');
   await page.getByRole('textbox', { name: 'Text content' }).fill('HELLO FROM FREEMEMES');
   await page.getByRole('spinbutton', { name: 'Max font size', exact: true }).fill('50');
@@ -93,7 +93,7 @@ try {
   [100,200,300].forEach((delay,i) => encoder.writeFrame(new Uint8Array(160*100).fill(i),160,100,{palette,delay,repeat:0}));
   encoder.finish();
   await page.locator('input[type=file]').first().setInputFiles({ name: 'test-animation.gif', mimeType: 'image/gif', buffer: Buffer.from(encoder.bytes()) });
-  await page.waitForFunction(() => document.querySelector('.file-label')?.textContent.includes('test-animation.gif'));
+  await page.waitForFunction(() => document.querySelector('.source-name')?.textContent.includes('test-animation.gif'));
   await page.getByRole('tab', { name: 'Canvas', exact: true }).click();
   await page.getByRole('button', { name: '1:1', exact: true }).click();
   await page.getByRole('button', { name: 'Apply crop', exact: true }).click();
@@ -133,6 +133,7 @@ try {
   const paused = await page.locator('.preview-playback .time-display').textContent();
   await page.waitForTimeout(150);
   assert.equal(await page.locator('.preview-playback .time-display').textContent(), paused);
+  await page.getByRole('tab',{name:'Canvas',exact:true}).click();
   await page.getByRole('combobox', { name: 'Export width', exact: true }).selectOption('original');
   await page.getByRole('spinbutton',{name:'GIF FPS',exact:true}).fill('25');
   await page.getByRole('button', { name: 'Generate', exact: true }).click();
@@ -161,11 +162,51 @@ try {
   assert.equal(await page.locator('.layer-row').count(),4);
   await page.getByRole('button', { name: 'Delete layer', exact: true }).click();
   assert.equal(await page.locator('.layer-row').count(),3);
+
+  await page.getByRole('tab', { name: 'Layers', exact: true }).click();
+  await page.locator('.layer-select').filter({ hasNotText: 'studio-cat.jpg' }).first().click();
+  await page.getByRole('tab', { name: 'Object', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Text content' }).fill('Saved caption');
+  await page.getByRole('tab', { name: 'Canvas', exact: true }).click();
+  const savedExports = new Map();
+  for (const [format, limit] of [['gif', 3], ['png', 10]]) {
+    await page.getByRole('combobox', { name: 'Export format' }).selectOption(format);
+    for (let index = 0; index <= limit; index++) {
+      await page.getByRole('textbox', { name: 'Project name' }).fill(`Saved ${format} ${index}`);
+      await page.getByRole('button', { name: 'Generate', exact: true }).click();
+      await page.locator('.result-image-wrap img').waitFor();
+      if (index === limit) savedExports.set(format, await bytesFromResult());
+      await page.getByRole('button', { name: 'Close dialog' }).click();
+    }
+  }
+  await page.reload();
+  await page.getByRole('button', { name: 'My memes 13' }).click();
+  const gallery = page.getByRole('dialog', { name: 'My memes' });
+  const expectedNames = [
+    ...Array.from({ length: 10 }, (_, index) => `Saved png ${10-index}`),
+    'Saved gif 3', 'Saved gif 2', 'Saved gif 1',
+  ];
+  assert.deepEqual(await gallery.locator('.gallery-item img').evaluateAll(images => images.map(image => image.alt)), expectedNames);
+  for (const [format, index] of [['gif', 3], ['png', 10]]) {
+    await gallery.getByRole('img', { name: `Saved ${format} ${index}`, exact: true }).click();
+    assert.deepEqual(await bytesFromResult(), savedExports.get(format));
+    await page.getByRole('link', { name: `Download ${format.toUpperCase()}` }).waitFor();
+    await page.getByRole('button', { name: 'Close dialog' }).click();
+    await page.getByRole('button', { name: 'My memes 13' }).click();
+  }
+  await gallery.locator('.gallery-item').first().getByRole('button', { name: 'Edit meme' }).click();
+  await gallery.waitFor({ state: 'hidden' });
+  assert.equal(await page.getByRole('textbox', { name: 'Project name' }).inputValue(), 'Saved png 10');
+  assert.equal(await page.getByRole('textbox', { name: 'Text content' }).inputValue(), 'Saved caption');
+  assert.equal(await page.locator('.layer-select').filter({ hasText: 'studio-cat.jpg' }).count(), 1);
+  assert.equal(await page.locator('.source-name').textContent(), 'test-animation.gif');
+  console.log('PASS: gallery retention, export bytes, and editable projects survive a reload');
+
   await page.getByRole('button',{name:'New image',exact:true}).click();
   await page.getByRole('tab',{name:'Upload',exact:true}).click();
   await page.getByLabel('Upload new image',{exact:true}).setInputFiles('public/studio-cat.jpg');
   await page.waitForFunction(() => !document.querySelector('.new-image-modal'));
-  assert.equal(await page.locator('.file-kind').textContent(),'JPEG');
+  assert.equal(await page.locator('.base-layer>span:last-child').textContent(),'JPEG');
   assert.equal(await page.getByRole('tab',{name:'GIF',exact:true}).count(),0);
   assert.equal(await page.locator('.trim-handle').count(),0);
   await page.setViewportSize({width:390,height:844});

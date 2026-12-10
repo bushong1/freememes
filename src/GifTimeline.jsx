@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { ChevronLeft, ChevronRight, Diamond, Film, Pause, Play, Scissors } from 'lucide-react';
 import { IconButton } from './editor-controls';
-import { canTrimMedia, clamp, formatTime, frameAt } from './engine';
+import { canTrimMedia, clamp, formatTime, frameAt, keyframeLabels } from './engine';
 
 export default function GifTimeline({media,doc,selected,time,setTime,playing,setPlaying,stepFrame,dragTrim,onAnimation,trimControls=true,animation=false}) {
   const trackRef=useRef(null);
@@ -49,7 +49,7 @@ export default function GifTimeline({media,doc,selected,time,setTime,playing,set
           {[0,1].map(index=><div key={index} className={`trim-boundary trim-boundary-${index}`} style={{left:`${position(doc.trim[index])}%`}} />)}
           {trim && [0,1].map(index=><button key={index} className={`trim-handle trim-handle-${index}`} aria-label={`Drag to trim ${index===0 ? 'beginning' : 'end'}`} title={`Drag to trim ${index===0 ? 'beginning' : 'end'}`} style={{left:`${position(doc.trim[index])}%`}} onPointerDown={event=>dragTrim(event,index,true)} onPointerMove={event=>dragTrim(event,index)} onPointerUp={event=>dragTrim(event,index)} onPointerCancel={event=>dragTrim(event,index)} onLostPointerCapture={event=>dragTrim(event,index)} onClick={event=>event.stopPropagation()}><span /></button>)}
           <div className="playhead" style={{left:`${position(cursor)}%`}}><span /></div>
-          {keys.map(key=><button className="timeline-keyframe" key={key.time} title={`${key.visible===undefined ? 'Position' : key.visible ? 'Show' : 'Hide'} keyframe ${formatTime(displayTime(key.time))}`} style={{left:`${position(key.time)}%`}} onPointerDown={event=>{event.stopPropagation();seek(key.time);}}><Diamond size={12} fill="currentColor" /></button>)}
+          {keys.map(key=><button className="timeline-keyframe" key={key.time} title={`${keyframeLabels(key).join(', ')} keyframe ${formatTime(displayTime(key.time))}`} style={{left:`${position(key.time)}%`}} onPointerDown={event=>{event.stopPropagation();seek(key.time);}}><Diamond size={12} fill="currentColor" /></button>)}
         </div>
       </div>
     </div>
