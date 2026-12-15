@@ -30,6 +30,9 @@ test('editor retains toolkit tabs, accepts large GIFs, and supports formatting, 
   const globals = { window,document:window.document,navigator:window.navigator,Element:window.Element,HTMLElement:window.HTMLElement,Node:window.Node,Event:window.Event,MouseEvent:window.MouseEvent,PointerEvent:window.PointerEvent,ImageData,Worker:LocalGifWorker,fetch:globalThis.fetch,requestAnimationFrame:window.requestAnimationFrame.bind(window),cancelAnimationFrame:window.cancelAnimationFrame.bind(window) };
   for (const [key,value] of Object.entries(globals)) { saved.set(key,Object.getOwnPropertyDescriptor(globalThis,key));Object.defineProperty(globalThis,key,{configurable:true,writable:true,value}); }
   GlobalFonts.registerFromPath('public/fonts/anton.ttf','Anton');
+  assert.ok(GlobalFonts.registerFromPath('public/fonts/simpsons.ttf','Akbar'));
+  assert.ok(GlobalFonts.registerFromPath('public/fonts/futurama.ttf','Futurama Bold'));
+  assert.ok(GlobalFonts.registerFromPath('public/fonts/helvetica.ttf','Helvetica Neue LT'));
   Object.defineProperty(window.document,'fonts',{value:{load:async () => []}});
   window.document.body.innerHTML='<div id="root"></div>';
   const canvases = new WeakMap();
@@ -285,11 +288,28 @@ test('editor retains toolkit tabs, accepts large GIFs, and supports formatting, 
     await click(byLabel('Undo (⌘Z)'));await click(all('.layer-select')[1]);
     await click(button('Text'));await click(button('Object'));
     assert.equal(query('textarea').closest('.field').nextElementSibling,byLabel('Text Presets').parentElement);
-    assert.deepEqual([...byLabel('Text Presets').options].slice(1).map(option=>option.textContent),['CLASSIC','Subtitles','Closed Captions']);
+    assert.deepEqual([...byLabel('Text Presets').options].slice(1).map(option=>option.textContent),['CLASSIC','Subtitles','Closed Captions','frinkiac','morbotron']);
     await input(byLabel('Text Presets'),'captions');await click(button('Object'));
     assert.equal(byLabel('Font family').value,'"Courier New", monospace');
     assert.equal(+byLabel('Drop shadow').value,16);
+    const position = [byLabel('X position percent').value, byLabel('Y position percent').value];
+    for (const [preset, font] of [['frinkiac', 'Akbar, sans-serif'], ['morbotron', '"Futurama Bold", sans-serif']]) {
+      await input(byLabel('Text Presets'), preset);
+      assert.equal(byLabel('Font family').value, font);
+      assert.equal(byLabel('All caps').checked, true);
+      assert.equal(byLabel('Text color').value, '#ffffff');
+      assert.equal(byLabel('Outline color').value, '#1e2430');
+      assert.equal(+byLabel('Outline width').value, 2.5);
+      assert.equal(+byLabel('Drop shadow').value, 0);
+      assert.deepEqual([byLabel('X position percent').value, byLabel('Y position percent').value], position);
+    }
+    await click(byLabel('Undo (⌘Z)'));
+    assert.equal(byLabel('Font family').value, 'Akbar, sans-serif');
     await input(byLabel('Text Presets'),'classic');
+    await input(byLabel('Font family'),'"Helvetica Neue LT", sans-serif');
+    assert.equal(byLabel('Font family').selectedOptions[0].textContent,'Helvetica Neue LT');
+    await click(byLabel('Undo (⌘Z)'));
+    assert.equal(byLabel('Font family').value,'Anton, Impact, "Arial Black", sans-serif');
     assert.ok(byLabel('Export width').closest('[hidden]'),'export controls belong only to Canvas');
 
 

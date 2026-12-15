@@ -15,6 +15,9 @@ import usePreview from './usePreview';
 import { createExportSource, prepareMediaFrame } from './video-media';
 import { loadMemes, recentMemes, saveMeme } from './meme-storage';
 import { loadStockCatalog, loadStockImage } from './stock-memes';
+import { editorFonts, textPresets } from './text-presets';
+
+const editorFontsLoaded = Promise.allSettled(editorFonts.map(({ family }) => document.fonts.load(`16px "${family}"`)));
 
 const uid = () => crypto.randomUUID();
 const makeText = (text = '', y = .5) => ({ id: uid(), type: 'text', text, allCaps: true, x: .5, y, width: .92, size: 59, maxFontSize: 1000, font: 'Anton, Impact, "Arial Black", sans-serif', color: '#ffffff', outlineColor: '#161616', shadowColor: '#000000', outline: 2.5, shadow: 5, bold: true, align: 'center', verticalAlign: 'middle', height: .22, rotation: 0, opacity: 100, keyframes: [], easing: 'linear' });
@@ -68,6 +71,7 @@ function App() {
   const [cropDraft, setCropDraft] = useState(null);
   const [dragOver, setDragOver] = useState(false);
   const [layerDrop,setLayerDrop]=useState(null);
+  const [editorFontsReady, setEditorFontsReady] = useState(false);
   const layerDrag=useRef(null);
   const images = useRef(new Map());
   const layerFiles = useRef(new Map());
@@ -179,6 +183,11 @@ function App() {
     return () => controller.abort();
   }, [applyBackground, notify]);
   useEffect(() => () => { workerRef.current?.terminate(); clearTimeout(toastTimer.current); }, []);
+  useEffect(() => {
+    let cancelled = false;
+    editorFontsLoaded.then(() => { if (!cancelled) setEditorFontsReady(true); });
+    return () => { cancelled = true; };
+  }, []);
   useEffect(() => {
     let cancelled = false;
     loadMemes().then(memes => {
@@ -592,7 +601,7 @@ function App() {
         const layer = await loadMedia(file);
         restoredImages.set(id, layer.frames[0].image);
       }
-      const restored=await loadMedia(saved.source.file,saved.source);
+      const [restored] = await Promise.all([loadMedia(saved.source.file,saved.source), editorFontsLoaded]);
       if(generation!==importGeneration.current){restored.dispose?.();return;}
       restored.sourceType=saved.source.sourceType || restored.format;
       mediaSource.current=saved.source;
@@ -607,12 +616,7 @@ function App() {
   }
 
   function applyPreset(value) {
-    const presets={
-      classic:{font:'Anton, Impact, "Arial Black", sans-serif',bold:true,color:'#ffffff',outline:2.5,shadow:5},
-      subtitles:{font:'"DM Sans", sans-serif',bold:true,color:'#ffffff',outline:0,shadow:8},
-      captions:{font:'"Courier New", monospace',bold:true,color:'#ffffff',outline:0,shadow:16}
-    };
-    const formatting={...presets[value],outlineColor:'#161616',shadowColor:'#000000'};
+    const formatting={outlineColor:'#161616',shadowColor:'#000000',...textPresets[value].style};
     if(selected?.type==='text')updateObject(formatting);
     else {const object={...makeText(),...formatting};commit(d=>({...d,objects:[...d.objects,object]}));setSelectedId(object.id);}
   }
@@ -678,7 +682,7 @@ function App() {
 
           </section>
 
-          <Inspector textInputRef={textInputRef} {...{ inspector,setInspector,addObjects,layers,media,doc,selected,time,setTime,playing,setPlaying,stepFrame,hasMotion,updateObject,addText,checkpoint,changeFontSize,setFontSize,applyFormatting,applyPreset,setPosition,scaleSelected,setRotation,duplicate,reorder,deleteObject,cropDraft,setCropDraft,openCrop,openLayerCrop,cropRatio,applyCrop,setPadding,setTrim,dragTrim,commit,keyframeAction,setKeyframeAction,addKeyframe,copyKeyframes,pasteKeyframes,keyframeClipboard,exportFormat,setExportFormat,exportWidth,setExportWidth,exportFps,setExportFps }} />
+          <Inspector textInputRef={textInputRef} {...{ inspector,setInspector,addObjects,layers,media,doc,selected,time,setTime,playing,setPlaying,stepFrame,hasMotion,updateObject,addText,checkpoint,changeFontSize,setFontSize,applyFormatting,applyPreset,editorFontsReady,setPosition,scaleSelected,setRotation,duplicate,reorder,deleteObject,cropDraft,setCropDraft,openCrop,openLayerCrop,cropRatio,applyCrop,setPadding,setTrim,dragTrim,commit,keyframeAction,setKeyframeAction,addKeyframe,copyKeyframes,pasteKeyframes,keyframeClipboard,exportFormat,setExportFormat,exportWidth,setExportWidth,exportFps,setExportFps }} />
 
         </div>
       </section>

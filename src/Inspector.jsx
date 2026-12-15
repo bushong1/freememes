@@ -4,6 +4,7 @@ import { Field, Slider, ColorField, IconButton, HoldButton } from './editor-cont
 import { canTrimMedia, clamp, formatTime, objectBounds, positionAt, visibleAt, textLayout, canvasSize, rotationAt, sizedObjectAt, hasRotation, hasDimensions, keyframeLabels, imageLayerAspect } from './engine';
 import GifTimeline from './GifTimeline';
 import ExportSettings from './ExportSettings';
+import { editorFonts, textPresets } from './text-presets';
 
 export default function Inspector(p) {
   const { inspector,setInspector,addObjects,layers,media,doc,selected,time,setTime,playing,setPlaying,stepFrame,updateObject,addText,checkpoint,changeFontSize,setFontSize,applyFormatting,applyPreset,setPosition,scaleSelected,setRotation,duplicate,reorder,deleteObject,cropDraft,setCropDraft,openCrop,openLayerCrop,cropRatio,applyCrop,setPadding,setTrim,dragTrim,commit,keyframeAction,setKeyframeAction,addKeyframe,copyKeyframes,pasteKeyframes,keyframeClipboard,exportFormat,setExportFormat,exportWidth,setExportWidth,exportFps,setExportFps } = p;
@@ -45,9 +46,13 @@ export default function Inspector(p) {
         <div className="inspector-heading"><span>{selected.type === 'text' ? <Type size={16} /> : <ImagePlus size={16} />}{selected.type === 'text' ? 'Text properties' : 'Image properties'}</span></div>
         {selected.type === 'text' && <>
           <Field label="YOUR TEXT"><textarea ref={p.textInputRef} aria-label="Text content" value={selected.text} onChange={e => updateObject({ text:e.target.value })} rows={3} placeholder="Meme text..." /><label className="caps-checkbox"><input type="checkbox" aria-label="All caps" checked={selected.allCaps === true} onChange={e=>updateObject({allCaps:e.target.checked})} /><span>{selected.allCaps === true ? 'ALL CAPS!' : 'All caps?'}</span></label></Field>
-          <label className="preset-picker">Text Presets<select aria-label="Text Presets" defaultValue="" onChange={e=>{applyPreset(e.target.value);e.target.value='';}}><option value="" disabled>Choose a preset</option><option value="classic">CLASSIC</option><option value="subtitles">Subtitles</option><option value="captions">Closed Captions</option></select></label>
+          <label className="preset-picker">Text Presets<select aria-label="Text Presets" defaultValue="" onChange={e=>{applyPreset(e.target.value);e.target.value='';}}>
+            <option value="" disabled>Choose a preset</option>
+            {Object.entries(textPresets).map(([id, { label, style }]) => <option key={id} value={id} disabled={!p.editorFontsReady && editorFonts.some(({ stack }) => stack === style.font)}>{label}</option>)}
+          </select></label>
           <Field label="Font family"><select aria-label="Font family" value={selected.font} onChange={e => updateObject({ font:e.target.value })}>
             <option value={'Anton, Impact, "Arial Black", sans-serif'}>Impact</option><option value={'"DM Sans", sans-serif'}>DM Sans</option><option value="Arial, sans-serif">Arial</option><option value="Georgia, serif">Georgia</option><option value={'"Courier New", monospace'}>Courier New</option>
+            {editorFonts.map(({ family, stack }) => <option key={family} value={stack} disabled={!p.editorFontsReady}>{family}</option>)}
           </select></Field>
           <div className="font-tools"><div className="number-stepper">
             <HoldButton key={`${selected.id}-decrease`} label="Decrease font size" onStart={checkpoint} onStep={() => changeFontSize(-2)}><ChevronDown size={12} /></HoldButton>
